@@ -178,6 +178,20 @@ hr {{ border-color: var(--border) !important; }}
   border-radius: 10px; padding: 12px 14px; color: var(--muted); font-size:.86rem; line-height:1.55; }}
 .gc-callout b {{ color: var(--text); }}
 
+/* Model inventory cards */
+.gc-models {{ display:grid; grid-template-columns: repeat(auto-fit, minmax(235px, 1fr)); gap: 12px; }}
+.gc-model {{ background: linear-gradient(180deg, rgba(255,255,255,0.025), rgba(255,255,255,0)), var(--surface);
+  border:1px solid var(--border); border-top:3px solid var(--model-color, var(--accent)); border-radius:14px; padding:15px 16px; }}
+.gc-model-role {{ font-size:.68rem; letter-spacing:.1em; text-transform:uppercase; font-weight:700; color: var(--model-color, var(--accent)); }}
+.gc-model-name {{ font-size:1.02rem; font-weight:650; color: var(--text); margin-top:4px; }}
+.gc-model-desc {{ font-size:.8rem; color: var(--muted); margin:6px 0 10px; line-height:1.5; min-height:3.6em; }}
+.gc-model-row {{ display:flex; justify-content:space-between; gap:10px; font-size:.77rem; padding:6px 0; border-top:1px solid var(--border); }}
+.gc-model-row span:first-child {{ color: var(--subtle); white-space:nowrap; }}
+.gc-model-row span:last-child {{ color: var(--text); text-align:right; }}
+.gc-model-metric {{ display:flex; align-items:baseline; gap:8px; margin-top:10px; padding-top:10px; border-top:1px solid var(--border); }}
+.gc-model-metric b {{ font-size:1.45rem; font-weight:700; color: var(--text); font-variant-numeric: tabular-nums; }}
+.gc-model-metric span {{ font-size:.76rem; color: var(--subtle); }}
+
 /* Big number */
 .gc-big {{ font-size: 2.6rem; font-weight: 700; letter-spacing:-0.03em; line-height:1; font-variant-numeric: tabular-nums; }}
 .gc-muted {{ color: var(--muted); }}
@@ -320,6 +334,21 @@ def steps(items):
         for n, t, d, c in items
     )
     html_block(f'<div class="gc-steps">{tiles}</div>')
+
+
+def model_cards(models):
+    """models: list of dicts with role, name, desc, rows [(k, v)], metric, metric_label, color."""
+    cards = []
+    for m in models:
+        rows = "".join(f'<div class="gc-model-row"><span>{esc(k)}</span><span>{esc(v)}</span></div>'
+                       for k, v in m["rows"])
+        cards.append(
+            f'<div class="gc-model" style="--model-color:{m["color"]}">'
+            f'<div class="gc-model-role">{esc(m["role"])}</div><div class="gc-model-name">{esc(m["name"])}</div>'
+            f'<div class="gc-model-desc">{esc(m["desc"])}</div>{rows}'
+            f'<div class="gc-model-metric"><b>{esc(m["metric"])}</b><span>{esc(m["metric_label"])}</span></div></div>'
+        )
+    html_block(f'<div class="gc-models">{"".join(cards)}</div>')
 
 
 def news_card(item, show_reasoning=False):

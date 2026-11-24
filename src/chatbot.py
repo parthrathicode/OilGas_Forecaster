@@ -295,7 +295,7 @@ class OilMarketChatbot:
             "seasonality) produces a 36-month path with uncertainty bands.\n\n"
             "**4 - India translation.** Prices are converted into rupees and into cost-based petrol and diesel "
             "estimates.\n\n"
-            "Every model is validated out-of-sample - see **Model Validation**."
+            "Every model is validated out-of-sample - see **Models & Accuracy** for each model's results."
         )
 
     def _longterm(self, _):
@@ -342,7 +342,8 @@ class OilMarketChatbot:
             f"| Naive (no change) | {v['naive_mape_30']:.1f}% | - |\n\n"
             f"The price-only LSTM {verdict} the naive benchmark at 30 days "
             f"(skill {v['lstm_skill_30']:+.1f}%). Oil is notoriously close to a random walk, so the naive "
-            "benchmark is the honest bar to clear. Details and crisis tests are in **Model Validation**."
+            "benchmark is the honest bar to clear. Every model's metrics and charts are in **Models & Accuracy**; "
+            "crisis tests are in **Model Validation**."
         )
 
     def _headline(self, message):

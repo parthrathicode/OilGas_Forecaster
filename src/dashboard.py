@@ -22,7 +22,7 @@ st.set_page_config(
 import core  # noqa: E402
 import nav  # noqa: E402
 import ui  # noqa: E402
-from views import assistant, forecast, india, news, outlook, overview, scenarios, validation  # noqa: E402
+from views import assistant, forecast, india, models, news, outlook, overview, scenarios, validation  # noqa: E402
 
 ASSETS = Path(__file__).parent / "assets"
 
@@ -64,12 +64,9 @@ def boot():
     st.session_state.booted = True
 
 
-if not st.session_state.get("booted"):
-    boot()
-
-
 # ---------------------------------------------------------------------------
-# Navigation
+# Navigation (declared before the boot screen so deep links like /forecast
+# resolve to the right page on the very first load)
 # ---------------------------------------------------------------------------
 def page(name, fn, title, icon, **kwargs):
     return nav.register(name, st.Page(fn, title=title, icon=icon, url_path=name, **kwargs))
@@ -89,12 +86,16 @@ pages = {
         page("india", india.render, "India Impact", ":material/currency_rupee:"),
     ],
     "Intelligence": [
-        page("assistant", assistant.render, "AI Analyst", ":material/forum:"),
+        page("models", models.render, "Models & Accuracy", ":material/analytics:"),
         page("validation", validation.render, "Model Validation", ":material/verified:"),
+        page("assistant", assistant.render, "AI Analyst", ":material/forum:"),
     ],
 }
 
 current = st.navigation(pages)
+
+if not st.session_state.get("booted"):
+    boot()
 
 
 # ---------------------------------------------------------------------------

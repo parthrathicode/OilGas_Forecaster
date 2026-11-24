@@ -69,6 +69,7 @@ class LongTermForecaster:
         self.seed = seed
         self.models: dict[int, object] = {}
         self.weights: dict[int, float] = {}
+        self.oos: dict[int, dict] = {}  # out-of-sample CV predictions per horizon (for diagnostics)
         self.residual_q: dict[int, dict[float, float]] = {}
         self.last_price: float | None = None
         self.feature_names: list[str] = []
@@ -154,13 +155,17 @@ class LongTermForecaster:
             final.fit(X, y)
             self.models[h] = final
             self.weights[h] = weight
+            self.oos[h] = {"raw": oos_pred, "blended": blended, "true": oos_true}
             self.residual_q[h] = {q: float(np.quantile(res, q)) for q in (0.10, 0.25, 0.75, 0.90)}
             rmse = float(np.sqrt(np.mean(res ** 2)))
             rmse_naive = float(np.sqrt(np.mean(oos_true ** 2))) if len(oos_true) else np.nan
             nonzero = blended != 0
+            raw_rmse = float(np.sqrt(np.mean((oos_true - oos_pred) ** 2))) if len(oos_true) else np.nan
             per_h[h] = {
                 "rmse": rmse,
+                "rmse_raw": raw_rmse,
                 "rmse_naive": rmse_naive,
+                "mape_price": float(np.mean(np.abs(np.expm1(blended - oos_true))) * 100) if len(oos_true) else np.nan,
                 "skill": (1 - rmse / rmse_naive) * 100 if rmse_naive else 0.0,
                 "weight": weight,
                 "dir_acc": float(np.mean(np.sign(blended[nonzero]) == np.sign(oos_true[nonzero])) * 100)
