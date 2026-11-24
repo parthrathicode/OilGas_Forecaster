@@ -97,7 +97,15 @@ def get_short_term_models(key: str, _prices, _risk, _dates):
 
 @st.cache_resource(show_spinner=False)
 def get_long_term_model(key: str, _df):
-    return _disk_cached("long_term", key, lambda: LongTermForecaster().train(_df))
+    # "|lt2": the model now also stores out-of-sample diagnostics; only this artifact retrains.
+    return _disk_cached("long_term", key + "|lt2", lambda: LongTermForecaster().train(_df))
+
+
+@st.cache_resource(show_spinner=False)
+def get_nlp_benchmark(_scorer, engine_name: str):
+    from nlp_benchmark import evaluate
+
+    return evaluate(_scorer)
 
 
 @st.cache_resource(show_spinner=False)

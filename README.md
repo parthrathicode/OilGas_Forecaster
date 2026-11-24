@@ -16,6 +16,7 @@ in the news flow, and translate everything into what it means for India's fuel p
 | **Long-term outlook** | Direct multi-horizon **XGBoost** models on monthly features (momentum, volatility, mean-reversion, drawdown, seasonality) since 2000, shown as a 36-month fan chart with skill-weighted shrinkage toward a naive forecast. |
 | **Scenario lab** | What-if analysis: supply shocks (mb/d), demand shocks, geopolitical risk and exchange rate, with presets such as *OPEC+ cut* or *Hormuz disruption*, and the knock-on effect on Indian fuel prices and the import bill. |
 | **India impact** | Indian crude basket in rupees, a cost-based build-up of Delhi petrol and diesel prices, pass-through sensitivities, a crude × rupee heatmap, and import-bill sensitivity. |
+| **Models & accuracy** | One place for every model: an inventory with architecture and parameter counts, a leaderboard against benchmarks, and a deep-dive per model – training curves, error by horizon, direction accuracy, forecast-vs-actual scatter, error distributions, interval calibration, XGBoost per-horizon skill and feature importance, and the NLP engine's confusion matrices, per-class F1 and ROC curves on a 60-headline labelled benchmark. All metrics download as CSV. |
 | **AI analyst** | A chat assistant grounded in the platform's live numbers. Works offline out of the box; set `GEMINI_API_KEY` to use Google Gemini. Paste any headline to have it scored. |
 | **Model validation** | Leak-free walk-forward evaluation on the last 20% of history against a naive benchmark, error-by-horizon curves, interval coverage, and crisis stress tests (COVID-19, Russia–Ukraine, OPEC+ 2023) using models trained only on pre-event data. |
 
@@ -44,12 +45,14 @@ OilGas_Forecaster/
     ├── ui.py                  # Design system: tokens, CSS, cards, KPI tiles, chart styling
     ├── nav.py                 # Page registry for cross-page links
     ├── views/                 # One module per page
-    │   ├── overview.py  news.py  forecast.py  outlook.py
-    │   └── scenarios.py india.py validation.py assistant.py
+    │   ├── overview.py  news.py  forecast.py  outlook.py  scenarios.py
+    │   └── india.py  models.py  validation.py  assistant.py
     ├── market_data.py         # Yahoo Finance downloads with offline fallbacks
     ├── price_predictor.py     # Price-only and risk-aware (quantile) LSTM engines
     ├── longterm_predictor.py  # Direct multi-horizon XGBoost outlook
     ├── backtester.py          # Walk-forward validation and crisis stress tests
+    ├── model_report.py        # Derived accuracy metrics, leaderboard and CSV export
+    ├── nlp_benchmark.py       # 60-headline labelled benchmark for the news engine
     ├── nlp_scorer.py          # FinBERT + energy-domain risk scorer
     ├── news_feed.py           # RSS ingestion and batch scoring
     ├── india_data.py          # Rupee conversion and retail fuel price model
