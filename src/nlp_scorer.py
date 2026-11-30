@@ -21,9 +21,15 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 import warnings
 
 import numpy as np
+
+from config import MAX_HEADLINE_CHARS, get_logger
+
+log = get_logger("nlp")
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 
 # The global environment may contain a broken TensorFlow install; make sure
 # transformers only ever looks at PyTorch.
@@ -89,6 +95,32 @@ def risk_level(score: float) -> str:
     return "Minimal"
 
 
+def clean_text(text, max_chars: int = MAX_HEADLINE_CHARS) -> str:
+    """Input validation: string, no control characters, single spaces, bounded length."""
+    if not isinstance(text, str):
+        return ""
+    text = _CONTROL_CHARS.sub(" ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text[:max_chars]
+
+
+_shared_scorer = None
+_shared_lock = threading.Lock()
+
+
+def get_shared_scorer():
+    """
+    Process-wide FinBERT instance. Thread-safe, so the app can start loading
+    the model in the background while market data downloads; later callers
+    simply wait for (and reuse) the same instance.
+    """
+    global _shared_scorer
+    with _shared_lock:
+        if _shared_scorer is None:
+            _shared_scorer = GeopoliticalRiskScorer()
+        return _shared_scorer
+
+
 class GeopoliticalRiskScorer:
     """Scores headlines for oil-market risk and expected price direction."""
 
@@ -101,14 +133,13 @@ class GeopoliticalRiskScorer:
             from transformers import pipeline
 
             hf_logging.set_verbosity_error()
-            print(f"Loading FinBERT ({model_name})...")
             self.nlp_pipeline = pipeline("text-classification", model=model_name, device=-1)
             self.available = True
-            print("FinBERT ready.")
+            log.info("FinBERT loaded (%s)", model_name)
         except Exception as exc:  # offline with no cached weights, etc.
             self.nlp_pipeline = None
             self.error = str(exc)
-            print(f"FinBERT unavailable ({exc}); falling back to lexicon-only scoring.")
+            log.warning("FinBERT unavailable (%s); using domain signals only", exc)
 
     @property
     def engine_name(self) -> str:
@@ -218,7 +249,7 @@ class GeopoliticalRiskScorer:
     # Public API
     # ------------------------------------------------------------------
     def analyze_headlines(self, headlines: list[str]) -> list[dict]:
-        headlines = [h.strip() for h in headlines if h and h.strip()]
+        headlines = [t for t in (clean_text(h) for h in headlines) if t]
         if not headlines:
             return []
         return [self._score(text, tone) for text, tone in zip(headlines, self._tone(headlines))]

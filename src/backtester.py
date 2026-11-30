@@ -107,32 +107,48 @@ class ModelBacktester:
         risk = np.asarray(risk, dtype=float)
         h = self.horizon
         split = int(len(prices) * split_ratio)
+        last = len(prices) - 1
 
         lstm = PricePredictorEngine().fit(prices[:split], **self.train_kwargs)
         hybrid = HybridPricePredictorEngine().fit(prices[:split], risk[:split], **self.train_kwargs)
 
-        # Every origin whose whole 30-day target lies after the training data.
-        origins = np.arange(split - 1, len(prices) - h)
-        actual = prices[origins[:, None] + np.arange(1, h + 1)[None, :]]
+        # A forecast from every day after the training data up to yesterday.
+        # Day k of a path is scored once its outcome is known, so 1-day-ahead
+        # predictions run right up to the latest price. Path-level statistics
+        # (direction, intervals, coverage) use the origins whose full 30-day
+        # outcome is known.
+        all_origins = np.arange(split - 1, last)
+        target_idx = all_origins[:, None] + np.arange(1, h + 1)[None, :]
+        known = target_idx <= last
+        actual_all = np.where(known, prices[np.minimum(target_idx, last)], np.nan)
+        full = known[:, -1]
+        origins = all_origins[full]
+        actual = actual_all[full]
         origin_prices = prices[origins]
 
-        paths = {
-            "lstm": lstm.predict_origins(prices, origins),
-            "hybrid": hybrid.predict_origins(prices, origins, risk),
-            "naive": np.repeat(origin_prices[:, None], h, axis=1),
+        q_all = hybrid.predict_quantiles(prices, all_origins, risk)
+        all_paths = {
+            "lstm": lstm.predict_origins(prices, all_origins),
+            "hybrid": q_all[:, list(hybrid.quantiles).index(0.5), :],
+            "naive": np.repeat(prices[all_origins][:, None], h, axis=1),
         }
 
-        for name, pred in paths.items():
-            abs_pct = np.abs(pred - actual) / actual * 100
+        for name, pred_all in all_paths.items():
+            abs_pct = np.abs(pred_all - actual_all) / actual_all * 100      # NaN where not yet known
+            pred = pred_all[full]
+            mape_by_h = np.nanmean(abs_pct, axis=0)
             entry = {
-                "mape_by_h": abs_pct.mean(axis=0),
-                "rmse_by_h": np.sqrt(((pred - actual) ** 2).mean(axis=0)),
-                "mape_30": float(abs_pct[:, -1].mean()),
-                "mape_7": float(abs_pct[:, 6].mean()),
-                "mape_1": float(abs_pct[:, 0].mean()),
-                "mape_all": float(abs_pct.mean()),
+                "mape_by_h": mape_by_h,
+                "acc_by_h": 100.0 - mape_by_h,
+                "n_by_h": known.sum(axis=0),
+                "rmse_by_h": np.sqrt(np.nanmean((pred_all - actual_all) ** 2, axis=0)),
+                "mape_30": float(mape_by_h[-1]),
+                "mape_7": float(mape_by_h[6]),
+                "mape_1": float(mape_by_h[0]),
+                "mape_all": float(np.nanmean(abs_pct)),
                 "rmse_30": float(np.sqrt(((pred[:, -1] - actual[:, -1]) ** 2).mean())),
                 "paths": pred,
+                "all_paths": pred_all,
             }
             if name != "naive":
                 true_dir = np.sign(actual[:, -1] - origin_prices)
@@ -152,7 +168,7 @@ class ModelBacktester:
             self.walkforward[name]["skill_30"] = (1 - self.walkforward[name]["mape_30"] / naive) * 100
 
         # How often did the risk-aware model's own learned 80 % band contain the outcome?
-        q = hybrid.predict_quantiles(prices, origins, risk)
+        q = q_all[full]
         inside = (actual >= q[:, 0, :]) & (actual <= q[:, 2, :])
         self.walkforward["hybrid"]["coverage_by_h"] = inside.mean(axis=0) * 100
         self.walkforward["hybrid"]["coverage"] = float(inside.mean() * 100)
@@ -164,12 +180,36 @@ class ModelBacktester:
             "test_start": dates[split],
             "test_end": dates[-1],
             "n_forecasts": int(len(origins)),
+            "n_days": int(len(all_origins)),
             "origin_dates": dates[origins],
+            "all_origins": all_origins,
             "actual": actual,
             "origin_prices": origin_prices,
+            "prices": prices,
             "dates": dates,
         }
         return self.walkforward
+
+    def prediction_series(self, name, k):
+        """
+        Out-of-sample ``k``-day-ahead predictions next to what actually happened,
+        indexed by the date being predicted: columns ``actual``, ``predicted``
+        and ``origin`` (the price on the day the forecast was made).
+        """
+        info = self.test_info
+        origins = info["all_origins"]
+        target = origins + k
+        keep = target < len(info["prices"])
+        origins, target = origins[keep], target[keep]
+        return pd.DataFrame({
+            "actual": info["prices"][target],
+            "predicted": self.walkforward[name]["all_paths"][keep, k - 1],
+            "origin": info["prices"][origins],
+        }, index=info["dates"][target])
+
+    def accuracy(self, name, k):
+        """Accuracy (100 - MAPE, %) of ``k``-day-ahead forecasts on unseen data."""
+        return float(self.walkforward[name]["acc_by_h"][k - 1])
 
     # ------------------------------------------------------------------
     # 2. Crisis stress tests
@@ -234,6 +274,14 @@ class ModelBacktester:
             return {}
         lstm, hybrid, naive = (self.walkforward[k] for k in ("lstm", "hybrid", "naive"))
         return {
+            "lstm_acc_1": 100 - lstm["mape_1"],
+            "lstm_acc_7": 100 - lstm["mape_7"],
+            "lstm_acc_30": 100 - lstm["mape_30"],
+            "hybrid_acc_1": 100 - hybrid["mape_1"],
+            "hybrid_acc_7": 100 - hybrid["mape_7"],
+            "hybrid_acc_30": 100 - hybrid["mape_30"],
+            "naive_acc_1": 100 - naive["mape_1"],
+            "naive_acc_30": 100 - naive["mape_30"],
             "lstm_mape_30": lstm["mape_30"],
             "hybrid_mape_30": hybrid["mape_30"],
             "naive_mape_30": naive["mape_30"],
@@ -243,6 +291,7 @@ class ModelBacktester:
             "hybrid_skill_30": hybrid["skill_30"],
             "hybrid_coverage": hybrid.get("coverage"),
             "n_forecasts": self.test_info.get("n_forecasts", 0),
+            "n_days": self.test_info.get("n_days", self.test_info.get("n_forecasts", 0)),
         }
 
     def walkforward_table(self):
@@ -253,6 +302,8 @@ class ModelBacktester:
                 continue
             rows.append({
                 "Model": MODEL_LABELS[key],
+                "Accuracy day 1 (%)": 100 - r["mape_1"],
+                "Accuracy day 30 (%)": 100 - r["mape_30"],
                 "MAPE day 1 (%)": r["mape_1"],
                 "MAPE day 7 (%)": r["mape_7"],
                 "MAPE day 30 (%)": r["mape_30"],

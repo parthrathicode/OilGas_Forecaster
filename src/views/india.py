@@ -8,7 +8,7 @@ import streamlit as st
 
 import ui
 from core import get_context
-from india_data import (INDIA_CRUDE_IMPORTS_MBD, estimate_indian_fuel_prices, import_bill_impact)
+from india_data import estimate_indian_fuel_prices, import_bill_impact
 from views.common import data_pills
 
 COMPONENT_COLORS = {
@@ -26,19 +26,15 @@ def render():
     fuel = ind["fuel"]
     pt = ind["passthrough"]
 
-    ui.page_header(
-        "India",
-        "India impact",
-        "What global crude means at home: the Indian crude basket in rupees, a cost-based build-up of "
-        "Delhi petrol and diesel prices, and how sensitive they are to crude and the exchange rate.",
-        pills=data_pills(ctx),
-    )
+    ui.page_header("India", "India impact",
+                   "From a barrel of crude to the price at a Delhi pump - and how sensitive it is.",
+                   pills=data_pills(ctx))
 
     ui.kpi_grid([
-        ui.kpi("USD / INR", f"₹{ctx.inr_rate:.2f}", "", ctx.inr_change, sub="day change (▲ = weaker ₹)",
-               invert=True, accent=ui.BLUE),
-        ui.kpi("Indian basket", ui.usd(ind["indian_basket_usd"]), "/bbl", ctx.brent_change, sub="Brent-linked proxy"),
-        ui.kpi("Basket in rupees", ui.inr(ind["indian_basket_inr"], 0), "/bbl", sub="import cost per barrel"),
+        ui.kpi("USD / INR", f"₹{ctx.inr_rate:.2f}", "", ctx.inr_change, sub="▲ = weaker rupee", invert=True,
+               accent=ui.BLUE),
+        ui.kpi("Indian crude basket", ui.inr(ind["indian_basket_inr"], 0), "/bbl", ctx.brent_change,
+               sub=f"{ui.usd(ind['indian_basket_usd'])} per barrel"),
         ui.kpi("Petrol estimate", ui.inr(ind["petrol_estimate_inr"]), "/L", sub="cost-based, Delhi",
                accent=ui.ACCENT),
         ui.kpi("Diesel estimate", ui.inr(ind["diesel_estimate_inr"]), "/L", sub="cost-based, Delhi",
@@ -75,13 +71,10 @@ def render():
                 ("Diesel per $1/bbl crude", f"{ui.inr(pt['diesel']['per_usd'])}/L"),
                 ("Petrol per ₹1 move in USD/INR", f"{ui.inr(pt['petrol']['per_inr'])}/L"),
                 ("Diesel per ₹1 move in USD/INR", f"{ui.inr(pt['diesel']['per_inr'])}/L"),
-                ("Import bill per $1/bbl", f"${import_bill_impact(1, ctx.inr_rate)['usd_billion']:.2f} bn/yr"),
+                ("India's import bill per $1/bbl", f"${import_bill_impact(1, ctx.inr_rate)['usd_billion']:.2f} bn/yr"),
             ])
-            ui.callout(
-                "Retail prices in India are administered: oil marketing companies often absorb crude swings "
-                "for months. These figures are <b>market-linked estimates</b> of where costs point, not "
-                "announced pump prices."
-            )
+            st.caption("Pump prices are administered and can stay flat while costs move; these are "
+                       "market-linked cost estimates.")
 
     left, right = st.columns([1, 1], gap="medium")
     with left:
@@ -101,7 +94,7 @@ def render():
             ui.chart(fig)
 
     with right:
-        with ui.card("Petrol sensitivity", "Estimated ₹/L across crude price and exchange rate"):
+        with ui.card("Petrol price sensitivity", "Estimated ₹/L for any crude price and exchange rate"):
             crude = np.arange(50, 125, 10)
             fx = np.arange(np.floor(ctx.inr_rate) - 8, np.floor(ctx.inr_rate) + 9, 2)
             z = [[estimate_indian_fuel_prices(c, r)["estimated_petrol_inr"] for c in crude] for r in fx]
@@ -118,21 +111,3 @@ def render():
                              showgrid=False, type="category")
             fig.update_yaxes(title=dict(text="USD/INR", font=dict(size=11, color=ui.SUBTLE)), showgrid=False)
             ui.chart(fig)
-
-    with ui.card("Import bill sensitivity",
-                 f"Annual change in India's crude import bill (~{INDIA_CRUDE_IMPORTS_MBD} mb/d imports)"):
-        moves = [-20, -10, -5, 5, 10, 20]
-        impact = [import_bill_impact(m, ctx.inr_rate) for m in moves]
-        fig = go.Figure(go.Bar(
-            x=[f"{m:+d} $/bbl" for m in moves], y=[i["usd_billion"] for i in impact],
-            marker=dict(color=[ui.GREEN if m < 0 else ui.RED for m in moves]),
-            text=[f"{i['usd_billion']:+.1f} bn" for i in impact], textposition="outside",
-            textfont=dict(color=ui.MUTED), cliponaxis=False,
-            customdata=[i["inr_crore"] for i in impact],
-            hovertemplate="%{x}: $%{y:.1f} bn (₹%{customdata:,.0f} crore)<extra></extra>",
-        ))
-        ui.style_fig(fig, height=300, legend=False, hovermode="closest", yprefix="$", ysuffix=" bn")
-        peak = max(abs(i["usd_billion"]) for i in impact) * 1.3
-        fig.update_yaxes(range=[-peak, peak])
-        fig.update_xaxes(type="category")
-        ui.chart(fig)
