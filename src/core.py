@@ -1,18 +1,22 @@
 """
 Service layer shared by every page.
 
-Heavy work (downloads, model training, backtests) is cached twice:
-* in memory with Streamlit's cache, so page switches and widget changes are
-  instant, and
-* on disk under ``.model_cache/`` keyed by the latest market date, so models
-  are trained once per trading day rather than on every app restart.
+* **Caching.** Downloads, model training and backtests are cached in memory
+  (shared, read-only objects - no per-call copies) and on disk under
+  ``.model_cache/`` keyed by the latest trading day, so models train once a day.
+* **Concurrency.** FinBERT starts loading in a background thread while market
+  data downloads; the downloads and news feeds themselves run in parallel.
+* **One context per refresh.** Everything a page needs is assembled once per
+  data refresh and reused by every page, widget interaction and the sidebar.
 """
 
 from __future__ import annotations
 
 import hashlib
+import os
 import pickle
-from pathlib import Path
+import tempfile
+import threading
 from types import SimpleNamespace
 
 import numpy as np
@@ -20,38 +24,47 @@ import pandas as pd
 import streamlit as st
 
 from backtester import ModelBacktester
+from config import CACHE_DIR, LSTM_START, MARKET_TTL_SECONDS, NEWS_LIMIT, NEWS_TTL_SECONDS, get_logger, timed
 from india_data import get_india_market_summary
 from longterm_predictor import LongTermForecaster
 from market_data import load_market_data
 from news_feed import get_risk_gauge_data, score_news_feed
-from nlp_scorer import GeopoliticalRiskScorer
+from nlp_scorer import clean_text, get_shared_scorer
 from price_predictor import HORIZON, HybridPricePredictorEngine, PricePredictorEngine
 
-MODEL_VERSION = "2.3"
-LSTM_START = pd.Timestamp("2010-01-01")
-CACHE_DIR = Path(__file__).resolve().parent.parent / ".model_cache"
-NEWS_LIMIT = 15
+log = get_logger("core")
+MODEL_VERSION = "3.0"  # 3.0: LSTM + pattern ensemble, rolling out-of-sample predictions
+RISK_LEVELS = np.round(np.linspace(0, 1, 11), 2)
 
 
 # ---------------------------------------------------------------------------
 # Disk cache
 # ---------------------------------------------------------------------------
 def _disk_cached(name: str, key: str, builder):
+    """Loads ``name`` from disk if it was built for ``key``; otherwise builds and saves it."""
     CACHE_DIR.mkdir(exist_ok=True)
     digest = hashlib.sha1(f"{name}|{key}|{MODEL_VERSION}".encode()).hexdigest()[:16]
     path = CACHE_DIR / f"{name}-{digest}.pkl"
     if path.exists():
         try:
-            return pickle.loads(path.read_bytes())
-        except Exception:
+            with timed(log, f"loaded cached {name}"):
+                return pickle.loads(path.read_bytes())
+        except Exception as exc:
+            log.warning("cache %s unreadable (%s); rebuilding", path.name, exc)
             path.unlink(missing_ok=True)
-    result = builder()
+
+    with timed(log, f"built {name}"):
+        result = builder()
     for stale in CACHE_DIR.glob(f"{name}-*.pkl"):
         stale.unlink(missing_ok=True)
     try:
-        path.write_bytes(pickle.dumps(result))
+        # Write to a temp file and rename, so a crash can never leave a half-written cache.
+        fd, tmp = tempfile.mkstemp(dir=CACHE_DIR, suffix=".tmp")
+        with os.fdopen(fd, "wb") as fh:
+            pickle.dump(result, fh)
+        os.replace(tmp, path)
     except Exception as exc:  # caching is an optimisation, never fatal
-        print(f"[core] could not write cache {path.name}: {exc}")
+        log.warning("could not write cache %s: %s", path.name, exc)
     return result
 
 
@@ -66,21 +79,24 @@ def data_key(md: dict) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Cached loaders
+# Cached loaders (cache_resource = one shared object, no per-call copy)
 # ---------------------------------------------------------------------------
-@st.cache_data(ttl=3600, show_spinner=False)
+@st.cache_resource(ttl=MARKET_TTL_SECONDS, show_spinner=False)
 def get_market_data():
-    return load_market_data()
+    with timed(log, "market data downloaded"):
+        return load_market_data()
 
 
 @st.cache_resource(show_spinner=False)
 def get_nlp_engine():
-    return GeopoliticalRiskScorer()
+    with timed(log, "FinBERT ready"):
+        return get_shared_scorer()
 
 
-@st.cache_data(ttl=1800, show_spinner=False)
+@st.cache_resource(ttl=NEWS_TTL_SECONDS, show_spinner=False)
 def get_news(_scorer, limit: int = NEWS_LIMIT):
-    return score_news_feed(_scorer, max_headlines=limit)
+    with timed(log, "news fetched and scored"):
+        return score_news_feed(_scorer, max_headlines=limit)
 
 
 @st.cache_resource(show_spinner=False)
@@ -97,7 +113,8 @@ def get_short_term_models(key: str, _prices, _risk, _dates):
 
 @st.cache_resource(show_spinner=False)
 def get_long_term_model(key: str, _df):
-    return _disk_cached("long_term", key, lambda: LongTermForecaster().train(_df))
+    # "|lt2": the model stores out-of-sample diagnostics; bumping this retrains only this artifact.
+    return _disk_cached("long_term", key + "|lt2", lambda: LongTermForecaster().train(_df))
 
 
 @st.cache_resource(show_spinner=False)
@@ -108,6 +125,32 @@ def get_crisis_tests(key: str, _prices, _dates, _risk):
         return bt.crisis
 
     return _disk_cached("crisis", key, build)
+
+
+@st.cache_resource(show_spinner=False)
+def get_nlp_benchmark(_scorer, engine_name: str):
+    from nlp_benchmark import evaluate
+
+    with timed(log, "NLP benchmark scored"):
+        return evaluate(_scorer)
+
+
+@st.cache_resource(max_entries=4, show_spinner=False)
+def get_risk_curve(key: str, as_of: str, _model, _prices):
+    """Day-30 median and 80% range of the risk-aware model at each risk level (shared by pages)."""
+    curve = [_model.forecast_quantiles(_prices, level) for level in RISK_LEVELS]
+    return {
+        "levels": RISK_LEVELS,
+        "median": np.array([q["median"][-1] for q in curve]),
+        "lower": np.array([q["lower"][-1] for q in curve]),
+        "upper": np.array([q["upper"][-1] for q in curve]),
+    }
+
+
+@st.cache_data(max_entries=256, show_spinner=False)
+def analyze_text(text: str, _scorer):
+    """Cached single-headline analysis for the interactive analyzer."""
+    return _scorer.analyze_headline(text)
 
 
 def refresh_market_data():
@@ -122,39 +165,64 @@ def refresh_news():
 # Context assembly
 # ---------------------------------------------------------------------------
 BOOT_STEPS = [
-    "Downloading market data",
-    "Loading FinBERT language model",
-    "Scoring live news",
-    "Training LSTM forecasters & walk-forward validation",
-    "Training long-term XGBoost model",
+    "Downloading live market data",
+    "Loading the FinBERT language model",
+    "Fetching and scoring live news",
+    "Loading the LSTM forecasters",
+    "Loading the long-term outlook model",
 ]
 
 
+def _warm_up_nlp():
+    """Start loading FinBERT in the background (no-op once it is loaded)."""
+    threading.Thread(target=get_shared_scorer, name="finbert-warmup", daemon=True).start()
+
+
 def get_context(progress=None) -> SimpleNamespace:
-    """Everything a page needs, assembled from cached components."""
-
-    def step(i):
-        if progress:
-            progress(i, BOOT_STEPS[i])
-
-    step(0)
+    """
+    Everything a page needs. ``progress(i, label)`` is called before each
+    boot step so the first load can show a progress bar.
+    """
+    if progress:
+        _warm_up_nlp()
+        progress(0, BOOT_STEPS[0])
     md = get_market_data()
     key = data_key(md)
-    df = md["wti"]
-    # The LSTMs train on 2010+ (when the OVX risk channel is fully available);
-    # the long-term model uses the full history back to 2000.
-    lstm_mask = df.index >= LSTM_START
-    prices = df["Price"].to_numpy(dtype=float)[lstm_mask]
-    dates = df.index[lstm_mask]
-    risk = md["risk_index"].to_numpy(dtype=float)[lstm_mask]
-
-    step(1)
+    if progress:
+        progress(1, BOOT_STEPS[1])
     nlp = get_nlp_engine()
-    step(2)
+    if progress:
+        progress(2, BOOT_STEPS[2])
     news = get_news(nlp)
-    step(3)
+    if progress:
+        # Warm the model caches step by step so the bar can advance; _assemble
+        # below then finds them cached. (Progress calls must stay outside
+        # cached functions - Streamlit can't replay them.)
+        progress(3, BOOT_STEPS[3])
+        get_short_term_models(key, *_lstm_inputs(md))
+        progress(4, BOOT_STEPS[4])
+        get_long_term_model(key, md["wti"])
+    return _assemble(key, md["fetched_at"].isoformat(), news["timestamp"].isoformat())
+
+
+def _lstm_inputs(md):
+    """(prices, risk, dates) for the LSTMs: 2010 onward, when the OVX risk series is mature."""
+    df = md["wti"]
+    mask = df.index >= pd.Timestamp(LSTM_START)
+    return (df["Price"].to_numpy(dtype=float)[mask],
+            md["risk_index"].to_numpy(dtype=float)[mask],
+            df.index[mask])
+
+
+@st.cache_resource(max_entries=4, show_spinner=False)
+def _assemble(key: str, fetched_at: str, news_ts: str) -> SimpleNamespace:
+    """Built once per (trading day, price refresh, news refresh); shared read-only by every run."""
+    md = get_market_data()
+    nlp = get_nlp_engine()
+    news = get_news(nlp)
+    df = md["wti"]
+    prices, risk, dates = _lstm_inputs(md)
     st_models = get_short_term_models(key, prices, risk, dates)
-    step(4)
     lt = get_long_term_model(key, df)
 
     spot = float(prices[-1])
@@ -172,10 +240,12 @@ def get_context(progress=None) -> SimpleNamespace:
     india = get_india_market_summary(brent, inr_rate, md["live"]["usdinr"], inr_chg)
     lt_forecast = lt.predict_longterm(months=36)
     trend = LongTermForecaster.get_trend_analysis(lt_forecast, spot)
+    log.info("context ready: WTI %.2f on %s, news risk %.2f", spot, last_date.date(), news["aggregate_risk"])
 
     return SimpleNamespace(
         md=md,
         key=key,
+        as_of=fetched_at,
         df=df,
         prices=prices,
         dates=dates,
@@ -207,6 +277,16 @@ def get_context(progress=None) -> SimpleNamespace:
         lt_trend=trend,
         india=india,
     )
+
+
+def risk_curve(ctx: SimpleNamespace) -> dict:
+    return get_risk_curve(ctx.key, ctx.as_of, ctx.hybrid, ctx.prices)
+
+
+def analyze_headline(ctx: SimpleNamespace, text: str):
+    """Validated, cached analysis of user-entered text. Returns None for empty input."""
+    text = clean_text(text)
+    return analyze_text(text, ctx.nlp) if text else None
 
 
 def chat_context(ctx: SimpleNamespace) -> dict:
