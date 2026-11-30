@@ -15,12 +15,18 @@ Answers natural-language questions using the live outputs of every module
 
 from __future__ import annotations
 
-import os
 import re
 
 import requests
 
+from config import MAX_CHAT_CHARS, get_logger, get_secret
+from nlp_scorer import clean_text
+
+log = get_logger("chatbot")
 DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+_QUESTION_START = re.compile(
+    r"^\s*(what|why|how|when|where|which|who|will|would|is|are|was|were|can|could|should|do|does|did|"
+    r"tell|explain|show|give|summari[sz]e|list|compare|help|hi|hello|hey|please)\b", re.I)
 
 
 def _pct(new, old):
@@ -45,13 +51,14 @@ class OilMarketChatbot:
                             r"\b(reason|driver|cause)s?\b.*\b(ris|high|up)"], self._why_rising),
             ("why_falling", [r"\bwhy\b.*\b(fall|decreas|drop|go(ing)? down|crash|low|bear)",
                              r"\b(reason|driver|cause)s?\b.*\b(fall|low|down|drop)"], self._why_falling),
+            # Before the forecast intents: "how accurate are the forecasts?" is about accuracy.
+            ("accuracy", [r"\baccura", r"\breliab", r"\btrust", r"how good", r"\bbacktest",
+                          r"\bvalidat", r"\berror", r"\brmse\b", r"\bmape\b"], self._accuracy),
             ("longterm", [r"long.?term", r"\b(3|three|5|five).?years?\b", r"\b20(27|28|29|30)\b",
                           r"next (few )?years", r"\boutlook\b", r"\bxgboost\b"], self._longterm),
             ("prediction", [r"\bpredict", r"\bforecast", r"next (week|month)", r"\bfuture\b",
                             r"\bwill\b.*\b(rise|fall|go up|go down|increase|decrease|be)\b",
                             r"\b30.?day", r"short.?term", r"\btomorrow\b"], self._prediction),
-            ("accuracy", [r"\baccura", r"\breliab", r"\btrust", r"how good", r"\bbacktest",
-                          r"\bvalidat", r"\berror", r"\brmse\b", r"\bmape\b"], self._accuracy),
             ("model_info", [r"how\b.*\b(model|ai|system|algorithm|it)\b.*\bwork",
                             r"\b(lstm|finbert|architecture|neural|machine learning)\b",
                             r"\bexplain\b.*\b(model|system)"], self._model_info),
@@ -70,7 +77,7 @@ class OilMarketChatbot:
     # ------------------------------------------------------------------
     @property
     def api_key(self) -> str:
-        return os.environ.get("GEMINI_API_KEY", "").strip()
+        return get_secret("GEMINI_API_KEY")
 
     @property
     def mode(self) -> str:
@@ -81,6 +88,9 @@ class OilMarketChatbot:
 
     def respond(self, message: str) -> str:
         message = (message or "").strip()
+        if len(message) > MAX_CHAT_CHARS:
+            return f"That message is a little long - please keep questions under {MAX_CHAT_CHARS} characters."
+        message = clean_text(message, MAX_CHAT_CHARS)
         if not message:
             return "Ask me anything about crude prices, forecasts, geopolitical risk or India's fuel prices."
         answer = None
@@ -92,13 +102,20 @@ class OilMarketChatbot:
         self.history.append({"role": "assistant", "message": answer})
         return answer
 
+    @staticmethod
+    def _looks_like_headline(message: str) -> bool:
+        """A statement of 5+ words that isn't a question or a command - e.g. a pasted news headline."""
+        return len(message.split()) >= 5 and "?" not in message and not _QUESTION_START.match(message)
+
     def _rule_based(self, message: str) -> str:
+        # Headlines are checked first: nearly every oil headline mentions a topic
+        # word ("Iran", "OPEC", "price"...) that would otherwise trigger an explainer.
+        if self.nlp_scorer is not None and self._looks_like_headline(message):
+            return self._headline(message)
         lower = message.lower()
         for _, patterns, handler in self.intents:
             if any(re.search(p, lower) for p in patterns):
                 return handler(message)
-        if len(message.split()) >= 5 and self.nlp_scorer is not None:
-            return self._headline(message)
         return self._unknown(message)
 
     # ------------------------------------------------------------------
@@ -125,12 +142,13 @@ class OilMarketChatbot:
                 lines.append(f"- {h['title']} ({h['source']}; {h['direction']}; risk {h['risk_score']:.2f})")
         v = c.get("validation") or {}
         if v:
-            lines.append(f"Validation: LSTM 30-day MAPE {v['lstm_mape_30']:.1f}% vs naive "
-                         f"{v['naive_mape_30']:.1f}%; direction accuracy {v['lstm_dir_30']:.0f}%.")
+            lines.append(f"Validation on unseen data: LSTM accuracy (100 - MAPE) {v['lstm_acc_1']:.1f}% at "
+                         f"1 day, {v['lstm_acc_30']:.1f}% at 30 days (naive {v['naive_acc_30']:.1f}%); "
+                         f"direction accuracy {v['lstm_dir_30']:.0f}%.")
         return "\n".join(lines)
 
     def _call_gemini(self, message: str) -> str | None:
-        model = os.environ.get("GEMINI_MODEL", DEFAULT_GEMINI_MODEL)
+        model = get_secret("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         system = (
             "You are the market analyst inside an oil & gas intelligence platform. "
@@ -147,9 +165,11 @@ class OilMarketChatbot:
             resp = requests.post(url, json=payload, timeout=20,
                                  headers={"x-goog-api-key": self.api_key, "Content-Type": "application/json"})
             if resp.status_code != 200:
+                log.warning("Gemini returned HTTP %s; using the built-in analyst", resp.status_code)
                 return None
             return resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-        except Exception:
+        except (requests.RequestException, KeyError, IndexError, ValueError) as exc:
+            log.warning("Gemini call failed (%s); using the built-in analyst", type(exc).__name__)
             return None
 
     # ------------------------------------------------------------------
@@ -202,14 +222,17 @@ class OilMarketChatbot:
         bias = "higher" if d30 > spot else "lower"
         band = c.get("forecast_band")
         band_txt = f" The 80% prediction interval for day 30 is **${band[0]:.2f} - ${band[1]:.2f}**." if band else ""
+        v = c.get("validation") or {}
+        acc_txt = (f" On unseen data this model has been **{v['lstm_acc_1']:.1f}%** accurate one day ahead and "
+                   f"**{v['lstm_acc_30']:.1f}%** at 30 days." if "lstm_acc_1" in v else "")
         return (
-            "#### 30-day WTI forecast (price-only LSTM)\n\n"
+            "#### 30-day WTI forecast (LSTM + pattern ensemble)\n\n"
             "| Horizon | Forecast | vs today |\n|---|---|---|\n"
             f"| Today | {spot:.2f} | - |\n"
             f"| 7 trading days | {d7:.2f} | {_pct(d7, spot):+.1f}% |\n"
             f"| 30 trading days | {d30:.2f} | {_pct(d30, spot):+.1f}% |\n\n"
-            f"The model leans **{bias}** over the next month.{band_txt}\n\n"
-            "Open **Short-term Forecast** to switch to the risk-aware model and stress-test it with "
+            f"The model leans **{bias}** over the next month.{band_txt}{acc_txt}\n\n"
+            "Open **30-day Forecast** to switch to the risk-aware model and stress-test it with "
             "different risk levels."
         )
 
@@ -280,7 +303,7 @@ class OilMarketChatbot:
             f"Most frequent drivers in today's headlines: {top}.\n\n"
             "Key chokepoints to watch: the **Strait of Hormuz** (about a fifth of global oil flows), the "
             "**Red Sea / Bab el-Mandeb**, and sanctions on **Russia** and **Iran**.\n\n"
-            "The risk-aware LSTM in **Short-term Forecast** lets you see how its forecast changes with risk."
+            "The risk-aware LSTM in **30-day Forecast** lets you see how its forecast changes with risk."
         )
 
     def _model_info(self, _):
@@ -289,8 +312,10 @@ class OilMarketChatbot:
             "**1 - News intelligence.** Headlines from Google News RSS are scored by **FinBERT** plus an "
             "energy-domain signal layer -> a 0-1 geopolitical risk index.\n\n"
             "**2 - Short-term forecast.** Two **LSTM** networks (PyTorch) read the last 30 trading days and "
-            "forecast the next 30 in one pass. The risk-aware model also reads a market-stress channel "
-            "(OVX volatility percentile) that can be driven by the news-risk score.\n\n"
+            "forecast the next 30 in one pass, blended 50/50 with a **pattern-matching** model that averages "
+            "what happened after the 12 most similar price patterns since 2010. The risk-aware model also "
+            "reads a market-stress channel (OVX volatility percentile) that can be driven by the news-risk "
+            "score.\n\n"
             "**3 - Long-term outlook.** **XGBoost** on monthly data (momentum, volatility, mean-reversion, "
             "seasonality) produces a 36-month path with uncertainty bands.\n\n"
             "**4 - India translation.** Prices are converted into rupees and into cost-based petrol and diesel "
@@ -311,7 +336,7 @@ class OilMarketChatbot:
             f"Trend: **{lt['trend']}** - ending near **${lt['end_price']:.2f}** "
             f"({lt['total_change_pct']:+.1f}% vs today).\n\n"
             "| Year | Average forecast (USD/bbl) |\n|---|---|\n" + rows +
-            "\nLong-horizon forecasts carry wide uncertainty - see the shaded band in **Long-term Outlook**."
+            "\nLong-horizon forecasts carry wide uncertainty - see the shaded band in **3-year Outlook**."
         )
 
     def _news(self, _):
@@ -333,17 +358,21 @@ class OilMarketChatbot:
         if not v:
             return "Validation results are still loading."
         verdict = "beats" if v["lstm_skill_30"] > 0 else "does not beat"
+        rows = (
+            f"| Price-only LSTM | {v['lstm_acc_1']:.1f}% | {v['lstm_acc_30']:.1f}% | {v['lstm_dir_30']:.0f}% |\n"
+            f"| Risk-aware LSTM | {v['hybrid_acc_1']:.1f}% | {v['hybrid_acc_30']:.1f}% | {v['hybrid_dir_30']:.0f}% |\n"
+            f"| Naive (no change) | {v['naive_acc_1']:.1f}% | {v['naive_acc_30']:.1f}% | - |\n"
+        )
         return (
             "#### How accurate are the forecasts?\n\n"
-            f"On {v['n_forecasts']:,} out-of-sample forecasts (data the models never trained on):\n\n"
-            "| Model | 30-day MAPE | Direction called |\n|---|---|---|\n"
-            f"| Price-only LSTM | {v['lstm_mape_30']:.1f}% | {v['lstm_dir_30']:.0f}% |\n"
-            f"| Risk-aware LSTM | {v['hybrid_mape_30']:.1f}% | {v['hybrid_dir_30']:.0f}% |\n"
-            f"| Naive (no change) | {v['naive_mape_30']:.1f}% | - |\n\n"
-            f"The price-only LSTM {verdict} the naive benchmark at 30 days "
+            f"Scored on {v.get('n_days', v['n_forecasts']):,} trading days the models never trained on "
+            "(accuracy = 100% − mean absolute percentage error):\n\n"
+            "| Model | 1-day accuracy | 30-day accuracy | 30-day direction |\n|---|---|---|---|\n"
+            f"{rows}\n"
+            f"At 30 days the price-only model {verdict} the naive benchmark "
             f"(skill {v['lstm_skill_30']:+.1f}%). Oil is notoriously close to a random walk, so the naive "
-            "benchmark is the honest bar to clear. Every model's metrics and charts are in **Models & Accuracy**; "
-            "crisis tests are in **Model Validation**."
+            "benchmark is the honest bar to clear. The **30-day Forecast** page plots every prediction against "
+            "what actually happened; full metrics and crisis tests are in **Models & Accuracy**."
         )
 
     def _headline(self, message):

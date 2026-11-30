@@ -63,15 +63,15 @@ def leaderboard(wf: dict, lt, nlp: dict, n_forecasts: int) -> pd.DataFrame:
         {
             "Model": MODEL_LABELS["lstm"], "Task": "WTI price, 30 trading days",
             "Validation": f"Walk-forward, {n_forecasts:,} unseen forecasts",
-            "Metric": "MAPE day 30", "Score": f"{wf['lstm']['mape_30']:.2f}%",
-            "Benchmark": f"Naive {wf['naive']['mape_30']:.2f}%",
+            "Metric": "Accuracy day 30 (100 − MAPE)", "Score": f"{100 - wf['lstm']['mape_30']:.2f}%",
+            "Benchmark": f"Naive {100 - wf['naive']['mape_30']:.2f}%",
             "Skill": f"{wf['lstm']['skill_30']:+.1f}%",
         },
         {
             "Model": MODEL_LABELS["hybrid"], "Task": "WTI price range, 30 trading days",
             "Validation": f"Walk-forward, {n_forecasts:,} unseen forecasts",
-            "Metric": "MAPE day 30", "Score": f"{wf['hybrid']['mape_30']:.2f}%",
-            "Benchmark": f"Naive {wf['naive']['mape_30']:.2f}%",
+            "Metric": "Accuracy day 30 (100 − MAPE)", "Score": f"{100 - wf['hybrid']['mape_30']:.2f}%",
+            "Benchmark": f"Naive {100 - wf['naive']['mape_30']:.2f}%",
             "Skill": f"{wf['hybrid']['skill_30']:+.1f}%",
         },
         {
@@ -115,6 +115,8 @@ def metrics_table(wf: dict, lt, nlp: dict, crisis: dict | None = None) -> pd.Dat
 
     for key in ("lstm", "hybrid", "naive"):
         name, d = MODEL_LABELS[key], wf[key]
+        add(name, "Accuracy day 1 (%)", 100 - d["mape_1"], "100 - MAPE, walk-forward hold-out")
+        add(name, "Accuracy day 30 (%)", 100 - d["mape_30"], "100 - MAPE, walk-forward hold-out")
         add(name, "MAPE day 1 (%)", d["mape_1"], "walk-forward hold-out")
         add(name, "MAPE day 7 (%)", d["mape_7"], "walk-forward hold-out")
         add(name, "MAPE day 30 (%)", d["mape_30"], "walk-forward hold-out")

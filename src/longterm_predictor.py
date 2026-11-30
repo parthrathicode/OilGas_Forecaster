@@ -62,6 +62,51 @@ FEATURE_HELP = {
 }
 
 
+def _shape_preserving_interpolate(x, y, targets):
+    """Interpolate anchor values with a monotone cubic Hermite curve."""
+    x = np.asarray(x, dtype=float)
+    y = np.asarray(y, dtype=float)
+    targets = np.asarray(targets, dtype=float)
+    widths = np.diff(x)
+    secants = np.diff(y) / widths
+    slopes = np.zeros_like(y)
+
+    if len(x) == 2:
+        slopes[:] = secants[0]
+    else:
+        for i in range(1, len(x) - 1):
+            left, right = secants[i - 1], secants[i]
+            if left * right > 0:
+                w1 = 2 * widths[i] + widths[i - 1]
+                w2 = widths[i] + 2 * widths[i - 1]
+                slopes[i] = (w1 + w2) / (w1 / left + w2 / right)
+
+        slopes[0] = ((2 * widths[0] + widths[1]) * secants[0] -
+                     widths[0] * secants[1]) / (widths[0] + widths[1])
+        if np.sign(slopes[0]) != np.sign(secants[0]):
+            slopes[0] = 0.0
+        elif np.sign(secants[0]) != np.sign(secants[1]) and abs(slopes[0]) > 3 * abs(secants[0]):
+            slopes[0] = 3 * secants[0]
+
+        slopes[-1] = ((2 * widths[-1] + widths[-2]) * secants[-1] -
+                      widths[-1] * secants[-2]) / (widths[-1] + widths[-2])
+        if np.sign(slopes[-1]) != np.sign(secants[-1]):
+            slopes[-1] = 0.0
+        elif np.sign(secants[-1]) != np.sign(secants[-2]) and abs(slopes[-1]) > 3 * abs(secants[-1]):
+            slopes[-1] = 3 * secants[-1]
+
+    interval = np.clip(np.searchsorted(x, targets, side="right") - 1, 0, len(x) - 2)
+    width = widths[interval]
+    t = (targets - x[interval]) / width
+    t2, t3 = t * t, t * t * t
+    return (
+        (2 * t3 - 3 * t2 + 1) * y[interval]
+        + (t3 - 2 * t2 + t) * width * slopes[interval]
+        + (-2 * t3 + 3 * t2) * y[interval + 1]
+        + (t3 - t2) * width * slopes[interval + 1]
+    )
+
+
 class LongTermForecaster:
     """Monthly direct multi-horizon model for a 36-month structural outlook."""
 
@@ -133,7 +178,7 @@ class LongTermForecaster:
             data = valid_rows.join(target).dropna()
             X, y = data[self.feature_names].values, data["target"].values
 
-            oos_pred, oos_true = [], []
+            oos_pred, oos_true, oos_dates = [], [], []
             for tr, te in TimeSeriesSplit(n_splits=5).split(X):
                 # Leave a gap of h months so no training target overlaps the test window.
                 tr = tr[tr < te[0] - h]
@@ -143,6 +188,7 @@ class LongTermForecaster:
                 model.fit(X[tr], y[tr])
                 oos_pred.extend(model.predict(X[te]))
                 oos_true.extend(y[te])
+                oos_dates.extend(data.index[te])
             oos_pred, oos_true = np.asarray(oos_pred), np.asarray(oos_true)
 
             # Least-squares shrinkage toward the naive (zero-return) forecast.
@@ -155,7 +201,8 @@ class LongTermForecaster:
             final.fit(X, y)
             self.models[h] = final
             self.weights[h] = weight
-            self.oos[h] = {"raw": oos_pred, "blended": blended, "true": oos_true}
+            self.oos[h] = {"raw": oos_pred, "blended": blended, "true": oos_true,
+                           "dates": pd.DatetimeIndex(oos_dates)}
             self.residual_q[h] = {q: float(np.quantile(res, q)) for q in (0.10, 0.25, 0.75, 0.90)}
             rmse = float(np.sqrt(np.mean(res ** 2)))
             rmse_naive = float(np.sqrt(np.mean(oos_true ** 2))) if len(oos_true) else np.nan
@@ -209,10 +256,11 @@ class LongTermForecaster:
         mean_r = np.concatenate([[0.0], smoothed])
 
         steps = np.arange(1, months + 1)
-        path_r = np.interp(steps, anchors, mean_r)
+        path_r = _shape_preserving_interpolate(anchors, mean_r, steps)
 
         def band(q):
-            return np.interp(steps, anchors, np.array([0.0] + [self.residual_q[h][q] for h in HORIZONS]))
+            values = np.array([0.0] + [self.residual_q[h][q] for h in HORIZONS])
+            return _shape_preserving_interpolate(anchors, values, steps)
 
         base = self.last_price if self.last_price is not None else float(self.monthly.iloc[-1])
         dates = [self.monthly.index[-1] + pd.offsets.MonthEnd(int(s)) for s in steps]
@@ -223,6 +271,28 @@ class LongTermForecaster:
             "Upper50": base * np.exp(path_r + band(0.75)),
             "Upper": base * np.exp(path_r + band(0.90)),
         }, index=pd.DatetimeIndex(dates, name="Date"))
+
+    def backtest_series(self, h: int) -> pd.DataFrame:
+        """
+        Cross-validated (out-of-sample) ``h``-month-ahead forecasts next to the
+        monthly average price that followed, indexed by the month predicted.
+        """
+        oos = self.oos.get(h)
+        if not oos or "dates" not in oos or not len(oos["true"]):
+            return pd.DataFrame(columns=["actual", "predicted", "origin"])
+        origin = self.monthly.reindex(oos["dates"]).to_numpy()
+        target = oos["dates"] + pd.offsets.MonthEnd(h)
+        frame = pd.DataFrame({"actual": origin * np.exp(oos["true"]),
+                              "predicted": origin * np.exp(oos["blended"]),
+                              "origin": origin}, index=target)
+        return frame.sort_index()
+
+    @staticmethod
+    def accuracy(frame: pd.DataFrame) -> float:
+        """100 - MAPE (%) of a backtest_series frame."""
+        if frame.empty:
+            return float("nan")
+        return float(100 - (np.abs(frame["predicted"] - frame["actual"]) / frame["actual"]).mean() * 100)
 
     # ------------------------------------------------------------------
     def get_feature_importance(self, top_n: int = 11):

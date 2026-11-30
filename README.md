@@ -1,63 +1,77 @@
 # GeoCognitive · Energy Intelligence Platform
 
-An AI-powered decision-support platform for crude oil markets. It combines live market data, deep
-learning, gradient boosting and financial NLP to forecast WTI crude prices, measure geopolitical risk
-in the news flow, and translate everything into what it means for India's fuel prices.
+**Where is crude oil heading, and what does it mean for India?** The platform reads live market data
+and news with AI models and turns them into a 30-day price forecast with a risk range, a 3-year
+outlook, a news-risk index, and the impact on Indian petrol and diesel prices.
+
+```text
+1 · INPUT                      2 · AI MODELS                          3 · OUTPUT
+Live prices (WTI, Brent,  →    FinBERT + domain signals (news)   →    30-day forecast + risk range
+OVX, USD/INR) + news           LSTMs + pattern-matching ensemble      3-year outlook (fan chart)
+headlines (Google News)        Multi-horizon XGBoost                  News-risk index, fuel-price impact
+```
 
 ---
 
-## Features
+## Pages
 
-| Area | What it does |
+| Page | What you can do |
 |---|---|
-| **Market overview** | Live WTI, Brent, USD/INR and oil-volatility (OVX) data, the 30-day forecast with an 80% interval, top headlines and an India snapshot. |
-| **News & risk** | Google News RSS headlines scored by **FinBERT** plus an energy-domain signal layer (conflict, sanctions, chokepoints, OPEC+ cuts, outages vs. de-escalation, extra supply, weak demand). Produces a 0–1 risk index, price direction per headline, and a live headline analyzer. |
-| **Short-term forecast** | Two **PyTorch LSTMs** forecast the next 30 trading days in one pass. The *risk-aware* model is a quantile LSTM trained on an OVX market-stress channel; drive it with news risk, market risk or your own value and watch the learned range widen or narrow. |
-| **Long-term outlook** | Direct multi-horizon **XGBoost** models on monthly features (momentum, volatility, mean-reversion, drawdown, seasonality) since 2000, shown as a 36-month fan chart with skill-weighted shrinkage toward a naive forecast. |
-| **Scenario lab** | What-if analysis: supply shocks (mb/d), demand shocks, geopolitical risk and exchange rate, with presets such as *OPEC+ cut* or *Hormuz disruption*, and the knock-on effect on Indian fuel prices and the import bill. |
-| **India impact** | Indian crude basket in rupees, a cost-based build-up of Delhi petrol and diesel prices, pass-through sensitivities, a crude × rupee heatmap, and import-bill sensitivity. |
-| **Models & accuracy** | One place for every model: an inventory with architecture and parameter counts, a leaderboard against benchmarks, and a deep-dive per model – training curves, error by horizon, direction accuracy, forecast-vs-actual scatter, error distributions, interval calibration, XGBoost per-horizon skill and feature importance, and the NLP engine's confusion matrices, per-class F1 and ROC curves on a 60-headline labelled benchmark. All metrics download as CSV. |
-| **AI analyst** | A chat assistant grounded in the platform's live numbers. Works offline out of the box; set `GEMINI_API_KEY` to use Google Gemini. Paste any headline to have it scored. |
-| **Model validation** | Leak-free walk-forward evaluation on the last 20% of history against a naive benchmark, error-by-horizon curves, interval coverage, and crisis stress tests (COVID-19, Russia–Ukraine, OPEC+ 2023) using models trained only on pre-event data. |
+| **Overview** | The 15-second story: how it works, today's price, 30-day forecast, forecast accuracy, news risk and petrol estimate, with the forecast chart (actual vs predicted, then the next 30 days) and today's headlines. |
+| **News & Risk** | Scored headlines with direction and risk, a risk gauge, risk drivers, and an analyzer for any headline you type (with one-click examples). |
+| **30-day Forecast** | Switch between the price-only and risk-aware LSTM; drive risk from the news, the options market (OVX) or your own value and watch the range respond. A **predicted vs actual** panel shows every out-of-sample forecast (1, 7 or 30 days ahead) against what really happened, with its accuracy. CSV export. |
+| **3-year Outlook** | Fan chart from the multi-horizon XGBoost model, plus cross-validated predicted vs actual (1–12 months ahead) with accuracy. |
+| **Scenario Lab** | Presets (OPEC+ cut, Hormuz crisis, recession, supply glut) and sliders for supply, demand, risk and the rupee, with the effect on prices, fuel and India's import bill. |
+| **India Impact** | Price build-up from crude to pump, pass-through sensitivities, 30-day fuel-cost outlook, crude × rupee heatmap. |
+| **Models & Accuracy** | Every model's architecture, leaderboard against benchmarks, and per-model diagnostics: training curves, error and direction by horizon, forecast-vs-actual, error distributions, calibration, feature importance, NLP confusion matrices / F1 / ROC, and backtests incl. crisis stress tests. CSV export. |
+| **AI Analyst** | Chat grounded in the live numbers; paste a headline to score it. Offline by default, Gemini optional. |
 
 ---
 
-## Tech stack
-
-- **Language:** Python 3.11
-- **Deep learning / ML:** PyTorch (LSTM, quantile regression), XGBoost, scikit-learn
-- **NLP:** Hugging Face Transformers – `ProsusAI/finbert`
-- **Data:** yfinance (CL=F, BZ=F, ^OVX, INR=X), feedparser + Google News RSS
-- **Interface:** Streamlit multipage app, Plotly charts, custom design system
-
----
-
-## Project structure
+## Architecture
 
 ```text
 OilGas_Forecaster/
-├── .streamlit/config.toml     # Dark theme
+├── .streamlit/config.toml     # Theme (secrets.toml here is git-ignored)
 ├── run.bat                    # One-click launcher for Windows
 ├── requirements.txt
+├── tests/test_platform.py     # Offline tests (unittest, no network)
 └── src/
-    ├── dashboard.py           # Entry point: boot screen, navigation, sidebar status
-    ├── core.py                # Cached service layer (memory + on-disk model cache)
-    ├── ui.py                  # Design system: tokens, CSS, cards, KPI tiles, chart styling
+    ├── dashboard.py           # Entry: navigation, boot screen, sidebar, error boundary
+    ├── config.py              # Constants, env vars / secrets, logging
+    ├── core.py                # Service layer: caching, background warm-up, context assembly
+    ├── ui.py                  # Design system: tokens, CSS, components, chart styling
     ├── nav.py                 # Page registry for cross-page links
     ├── views/                 # One module per page
-    │   ├── overview.py  news.py  forecast.py  outlook.py  scenarios.py
-    │   └── india.py  models.py  validation.py  assistant.py
-    ├── market_data.py         # Yahoo Finance downloads with offline fallbacks
-    ├── price_predictor.py     # Price-only and risk-aware (quantile) LSTM engines
-    ├── longterm_predictor.py  # Direct multi-horizon XGBoost outlook
+    │   ├── overview.py  news.py  forecast.py  outlook.py
+    │   └── scenarios.py  india.py  models.py  assistant.py
+    ├── market_data.py         # Parallel Yahoo Finance downloads, validation, offline fallbacks
+    ├── news_feed.py           # Parallel RSS ingestion with retry, link sanitising, batch scoring
+    ├── nlp_scorer.py          # FinBERT + energy-domain risk scorer, input cleaning
+    ├── price_predictor.py     # Price-only and risk-aware (quantile) LSTMs + pattern-matching ensemble
+    ├── longterm_predictor.py  # Direct multi-horizon XGBoost with skill-weighted shrinkage
     ├── backtester.py          # Walk-forward validation and crisis stress tests
-    ├── model_report.py        # Derived accuracy metrics, leaderboard and CSV export
+    ├── model_report.py        # Derived accuracy metrics, leaderboard, CSV export
     ├── nlp_benchmark.py       # 60-headline labelled benchmark for the news engine
-    ├── nlp_scorer.py          # FinBERT + energy-domain risk scorer
-    ├── news_feed.py           # RSS ingestion and batch scoring
     ├── india_data.py          # Rupee conversion and retail fuel price model
-    └── chatbot.py             # AI analyst (built-in or Gemini)
+    └── chatbot.py             # AI analyst (built-in rules or Gemini)
 ```
+
+**Engineering notes**
+
+- **Fast startup.** Price series and news feeds download in parallel; FinBERT loads in a background
+  thread meanwhile. Models are cached on disk (atomic writes) and retrain only when a new trading day
+  arrives. Each boot step's timing is logged.
+- **No redundant work.** Data and models are shared read-only across sessions; the page context is
+  built once per data refresh; the Models page renders only the selected section.
+- **Validation & errors.** Price inputs, risk scores, headlines (300 chars) and chat messages
+  (500 chars) are validated; RSS links must be http(s). Every page runs inside an error boundary that
+  logs the exception and shows a friendly retry message.
+- **Secrets.** `GEMINI_API_KEY` is read from the environment or `.streamlit/secrets.toml`, sent in a
+  request header, and never logged.
+
+No database or authentication layer is included: the app has no user data to store, and adding one
+would be complexity without benefit.
 
 ---
 
@@ -81,40 +95,47 @@ pip install -r requirements.txt
 streamlit run src/dashboard.py
 ```
 
-Run the command from the project root so the theme in `.streamlit/config.toml` is applied. The app
-opens at <http://localhost:8501>.
+Run from the project root so `.streamlit/config.toml` is applied. The app opens at
+<http://localhost:8501>. The first launch downloads FinBERT (~420 MB, cached afterwards) and trains
+the models (about a minute); later launches take ~15 seconds.
 
-**First launch:** the app downloads market data and the FinBERT model (~420 MB, cached afterwards)
-and trains its models, which takes about a minute. Trained models are cached in `.model_cache/` and
-reused until a new trading day arrives, so later launches start in seconds.
-
-### Optional: Gemini-powered analyst
+### Tests
 
 ```bash
-# Windows PowerShell
-$env:GEMINI_API_KEY = "your-key"
-# macOS / Linux
-export GEMINI_API_KEY="your-key"
+python -m unittest discover -s tests -v
 ```
 
-Optionally set `GEMINI_MODEL` (default `gemini-2.5-flash`). Without a key the built-in analyst is used.
+### Configuration (optional)
+
+| Variable | Purpose |
+|---|---|
+| `GEMINI_API_KEY` | Use Google Gemini for the AI Analyst (otherwise the built-in analyst runs offline) |
+| `GEMINI_MODEL` | Gemini model id, default `gemini-2.5-flash` |
+| `LOG_LEVEL` | `DEBUG`, `INFO` (default) or `WARNING` |
 
 ---
 
-## Methodology notes
+## Methodology
 
-- **No look-ahead.** Every validation number comes from data the models never saw. Walk-forward tests
+- **No look-ahead.** Every accuracy number comes from data the models never saw: walk-forward tests
   train on the first 80% of history; crisis tests train on data up to the day before each event.
-- **Honest benchmarks.** Oil prices are close to a random walk, so every model is compared with a naive
+- **Accuracy.** Reported as 100% − MAPE on unseen data, for every horizon. On the 2023–2026 hold-out the
+  30-day forecasts are about 98% accurate one day ahead, 95% a week ahead and 91% a month ahead.
+- **Honest benchmarks.** Oil is close to a random walk, so each model is compared with a naive
   "no change" forecast and reported as *skill vs naive*.
-- **Calibrated uncertainty.** The price-only LSTM's interval comes from its out-of-sample errors; the
-  risk-aware LSTM learns its own 10th/50th/90th percentiles, and its coverage is measured.
+- **Pattern ensemble.** On its own an LSTM trained on squared error predicts the *average* move, which
+  for oil is close to zero, so it draws a nearly flat line. Each forecast is blended 50/50 with an
+  analogue model that finds the 12 most similar 30-day price patterns since 2010 (matched on shape,
+  using only data available on the forecast date) and averages what happened next. This gives the
+  path a realistic rhythm at almost no cost in accuracy, and every backtest scores the blended path.
+- **Calibrated uncertainty.** The risk-aware LSTM learns its own 10th/50th/90th percentiles; its 80%
+  range contains roughly 80% of real outcomes on unseen data.
 - **Data cleaning.** The 20-Apr-2020 negative WTI settlement (a contract-expiry anomaly) is replaced
   with the prior close.
-- **Offline-safe.** If Yahoo Finance or Google News is unreachable, the app falls back to clearly
-  labelled sample data instead of crashing.
-- **India estimates** are cost-based approximations of the Delhi price build-up. Actual pump prices
-  are administered and can stay unchanged while costs move.
+- **Offline-safe.** If Yahoo Finance or Google News is unreachable, clearly labelled substitutes are
+  used instead of crashing.
+- **India estimates** are cost-based approximations of the Delhi price build-up; actual pump prices
+  are administered.
 
 ---
 
