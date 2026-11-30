@@ -10,15 +10,22 @@ result's ``live`` flag tells the interface which one it is showing.
 from __future__ import annotations
 
 import datetime as dt
+import time
+from concurrent.futures import ThreadPoolExecutor
 from email.utils import parsedate_to_datetime
+from urllib.parse import urlparse
 
 import requests
+
+from config import HTTP_TIMEOUT_SECONDS, NEWS_LIMIT, get_logger
 
 try:
     import feedparser
     FEEDPARSER_AVAILABLE = True
 except ImportError:  # pragma: no cover
     FEEDPARSER_AVAILABLE = False
+
+log = get_logger("news_feed")
 
 RSS_FEEDS = [
     ("Oil prices & OPEC", "https://news.google.com/rss/search?q=oil+prices+OPEC&hl=en-IN&gl=IN&ceid=IN:en"),
@@ -65,7 +72,29 @@ def _parse_date(entry) -> dt.datetime:
         return dt.datetime.now(dt.timezone.utc)
 
 
-def fetch_live_news(max_headlines: int = 15, timeout: float = 8.0) -> tuple[list[dict], bool]:
+def _safe_link(url: str) -> str:
+    """Only http(s) links may reach the page (blocks javascript: and data: URLs)."""
+    url = (url or "").strip()
+    return url if urlparse(url).scheme in ("http", "https") else ""
+
+
+def _fetch_feed(topic: str, url: str, timeout: float):
+    """One RSS feed, retried once after a short pause on rate limits / server errors."""
+    for attempt in range(2):
+        try:
+            response = requests.get(url, headers=REQUEST_HEADERS, timeout=timeout)
+            if response.status_code in (429, 500, 502, 503) and attempt == 0:
+                time.sleep(1.5)
+                continue
+            response.raise_for_status()
+            return feedparser.parse(response.content).entries
+        except requests.RequestException as exc:
+            if attempt == 1:
+                log.warning("news feed '%s' failed: %s", topic, exc)
+    return []
+
+
+def fetch_live_news(max_headlines: int = NEWS_LIMIT, timeout: float = HTTP_TIMEOUT_SECONDS) -> tuple[list[dict], bool]:
     """
     Returns ``(headlines, live)``. Each headline is a dict with
     title, source, link and a timezone-aware ``published`` datetime.
@@ -73,17 +102,13 @@ def fetch_live_news(max_headlines: int = 15, timeout: float = 8.0) -> tuple[list
     if not FEEDPARSER_AVAILABLE:
         return _sample_headlines(max_headlines), False
 
-    headlines, seen = [], set()
-    for topic, url in RSS_FEEDS:
-        try:
-            response = requests.get(url, headers=REQUEST_HEADERS, timeout=timeout)
-            response.raise_for_status()
-            feed = feedparser.parse(response.content)
-        except Exception as exc:
-            print(f"[news_feed] {topic} feed failed: {exc}")
-            continue
+    # Feeds are independent network calls - fetch them concurrently.
+    with ThreadPoolExecutor(max_workers=len(RSS_FEEDS)) as pool:
+        results = list(pool.map(lambda feed: (feed[0], _fetch_feed(feed[0], feed[1], timeout)), RSS_FEEDS))
 
-        for entry in feed.entries[: max_headlines * 2]:
+    headlines, seen = [], set()
+    for topic, entries in results:
+        for entry in entries[: max_headlines * 2]:
             title = (entry.get("title") or "").strip()
             source = topic
             # Google News formats titles as "Headline - Publisher".
@@ -96,12 +121,14 @@ def fetch_live_news(max_headlines: int = 15, timeout: float = 8.0) -> tuple[list
             headlines.append({
                 "title": title,
                 "source": source,
-                "link": entry.get("link", ""),
+                "link": _safe_link(entry.get("link", "")),
                 "published": _parse_date(entry),
             })
 
     if not headlines:
+        log.warning("all news feeds failed; showing labelled sample headlines")
         return _sample_headlines(max_headlines), False
+    log.info("news: %d unique headlines from %d feeds", len(headlines), sum(1 for _, e in results if e))
 
     headlines.sort(key=lambda h: h["published"], reverse=True)
     return headlines[:max_headlines], True

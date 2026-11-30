@@ -7,16 +7,16 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-import nav
 import ui
 from backtester import MODEL_LABELS
-from core import get_context, get_crisis_tests, get_nlp_benchmark
+from core import get_context, get_crisis_tests, get_nlp_benchmark, risk_curve
 from model_report import leaderboard, metrics_table, param_count, walkforward_details
 from nlp_benchmark import LABELS
-from views.common import rgba
+from views.common import prediction_check, rgba, today_marker
 
 COLORS = {"lstm": ui.ACCENT, "hybrid": ui.TEAL, "naive": ui.SLATE, "xgb": ui.VIOLET, "nlp": ui.ORANGE}
-TABS = ["Overview", "Price-only LSTM", "Risk-aware LSTM", "XGBoost outlook", "News NLP"]
+SECTIONS = ["Summary", "Price-only LSTM", "Risk-aware LSTM", "XGBoost", "News NLP", "Backtests"]
+HORIZON_CHOICES = {"1 day": 1, "5 days": 5, "10 days": 10, "30 days": 30}
 
 
 # ---------------------------------------------------------------------------
@@ -88,15 +88,15 @@ def render():
     ui.page_header(
         "Intelligence",
         "Models & accuracy",
-        "Every model in the platform, how it was validated, and how accurate it is. All scores come from data "
-        "the models never saw during training, and each is compared with a simple benchmark.",
-        pills=[ui.pill(f"{info['n_forecasts']:,} out-of-sample price forecasts", "live"),
+        "Every score is measured on data the models never saw, against a simple benchmark.",
+        pills=[ui.pill(f"{info['n_forecasts']:,} unseen price forecasts", "live"),
                ui.pill(f"{nlp['n']} labelled headlines", "accent")],
     )
 
     best = min(("lstm", "hybrid"), key=lambda k: wf[k]["mape_30"])
     ui.kpi_grid([
-        ui.kpi("Models in production", "4", "", sub="+ naive benchmark", accent=ui.BLUE),
+        ui.kpi("Forecast accuracy", f"{bt.accuracy('lstm', 1):.1f}%", "",
+               sub=f"1-day ahead · {bt.accuracy('lstm', 30):.1f}% at 30 days", accent=ui.GREEN),
         ui.kpi("Best 30-day error", f"{wf[best]['mape_30']:.2f}%", " MAPE",
                sub=f"{MODEL_LABELS[best]} · naive {wf['naive']['mape_30']:.2f}%", accent=COLORS[best]),
         ui.kpi("30-day direction", f"{wf['lstm']['dir_30']:.0f}%", "", sub="price-only LSTM · chance 50%"),
@@ -106,24 +106,30 @@ def render():
                sub=f"FinBERT alone {nlp['finbert']['accuracy']:.0f}%", accent=ui.ORANGE),
     ])
 
-    tabs = st.tabs(TABS)
-    with tabs[0]:
+    # A section switch instead of st.tabs: only the selected section is rendered,
+    # instead of building all ~30 charts on every interaction.
+    section = st.segmented_control("Section", SECTIONS, default=SECTIONS[0], key="models_section",
+                                   label_visibility="collapsed") or SECTIONS[0]
+    if section == "Summary":
         overview_tab(ctx, wf, lt, nlp)
-    with tabs[1]:
+    elif section == "Price-only LSTM":
         lstm_tab(ctx, "lstm", wf)
-    with tabs[2]:
+    elif section == "Risk-aware LSTM":
         lstm_tab(ctx, "hybrid", wf)
-    with tabs[3]:
+    elif section == "XGBoost":
         xgb_tab(ctx, lt)
-    with tabs[4]:
+    elif section == "News NLP":
         nlp_tab(ctx, nlp)
+    else:
+        backtests_tab(ctx, wf)
 
 
 # ---------------------------------------------------------------------------
 # Overview
 # ---------------------------------------------------------------------------
 def overview_tab(ctx, wf, lt, nlp):
-    info = ctx.backtest.test_info
+    bt = ctx.backtest
+    info = bt.test_info
     m = lt.training_metrics
     n_test = f"{info['n_forecasts']:,} unseen forecasts"
     finbert_params = param_count(ctx.nlp.nlp_pipeline.model) if ctx.nlp.available else None
@@ -133,11 +139,13 @@ def overview_tab(ctx, wf, lt, nlp):
         {
             "role": "Short-term forecast", "name": "Price-only LSTM", "color": COLORS["lstm"],
             "desc": "Two-layer PyTorch LSTM that reads 30 trading days of relative prices and forecasts the "
-                    "next 30 days in a single pass.",
+                    "next 30 in one pass, blended with a pattern-matching model of similar past setups.",
             "rows": [("Inputs", "30-day price window"), ("Output", "30-day price path"),
                      ("Parameters", f"{param_count(ctx.std.model):,}"), ("Loss", "MSE · Adam · early stopping"),
+                     ("Ensemble", f"+ {ctx.std.patterns.k} historical analogues"),
                      ("Validated on", n_test)],
-            "metric": f"{wf['lstm']['mape_30']:.2f}%", "metric_label": "error (MAPE) at day 30",
+            "metric": f"{bt.accuracy('lstm', 1):.1f}%",
+            "metric_label": f"accuracy 1 day ahead · {bt.accuracy('lstm', 30):.1f}% at day 30",
         },
         {
             "role": "Short-term range", "name": "Risk-aware quantile LSTM", "color": COLORS["hybrid"],
@@ -145,6 +153,7 @@ def overview_tab(ctx, wf, lt, nlp):
                     "percentile price paths with a quantile loss.",
             "rows": [("Inputs", "price window + risk index"), ("Output", "median + 80% range"),
                      ("Parameters", f"{param_count(ctx.hybrid.model):,}"), ("Loss", "pinball (quantile) · Adam"),
+                     ("Ensemble", f"+ {ctx.hybrid.patterns.k} historical analogues"),
                      ("Validated on", n_test)],
             "metric": f"{wf['hybrid'].get('coverage', float('nan')):.1f}%",
             "metric_label": "of outcomes inside its 80% range",
@@ -177,17 +186,18 @@ def overview_tab(ctx, wf, lt, nlp):
 
     left, right = st.columns(2, gap="medium")
     with left:
-        with ui.card("Short-term price error", "MAPE on unseen data at selected horizons - lower is better"):
+        with ui.card("Short-term accuracy by horizon", "100 − MAPE on unseen data for each trading day ahead"):
             fig = go.Figure()
-            days = [1, 5, 10, 20, 30]
-            for key in ("naive", "lstm", "hybrid"):
-                fig.add_trace(go.Bar(
-                    x=[f"Day {d}" for d in days], y=[wf[key]["mape_by_h"][d - 1] for d in days],
-                    name=MODEL_LABELS[key], marker=dict(color=COLORS[key]),
-                    hovertemplate="%{x}: %{y:.2f}%<extra>" + MODEL_LABELS[key] + "</extra>",
+            h = np.arange(1, len(wf["lstm"]["mape_by_h"]) + 1)
+            for key in ("lstm", "hybrid", "naive"):
+                fig.add_trace(go.Scatter(
+                    x=h, y=100 - np.asarray(wf[key]["mape_by_h"]), name=MODEL_LABELS[key], mode="lines",
+                    line=dict(color=COLORS[key], width=2 if key == "naive" else 2.6,
+                              dash="dash" if key == "naive" else "solid"),
+                    hovertemplate="%{y:.2f}%<extra>" + MODEL_LABELS[key] + "</extra>",
                 ))
             ui.style_fig(fig, height=320, ysuffix="%", hovermode="x unified")
-            fig.update_layout(barmode="group", bargap=0.25, bargroupgap=0.08)
+            _axis_title(fig, "Trading days ahead")
             ui.chart(fig)
     with right:
         with ui.card("News engine vs FinBERT alone", f"{nlp['n']}-headline labelled benchmark - higher is better"):
@@ -206,39 +216,109 @@ def overview_tab(ctx, wf, lt, nlp):
             fig.update_yaxes(range=[0, 110])
             ui.chart(fig)
 
-    with ui.card("Crisis stress tests", "Models trained only on data before each event, forecasting 30 days blind"):
-        with st.spinner("Loading crisis tests…"):
-            crisis = get_crisis_tests(ctx.key, ctx.prices, ctx.dates, ctx.risk)
-        rows = []
-        for res in crisis.values():
-            if not res.get("available"):
-                continue
-            r = res["results"]
-            rows.append({
-                "Event": res["event"]["name"],
-                "Forecast made": res["origin_date"].strftime("%d %b %Y"),
-                "Actual 30-day move": f"{res['actual_move']:+.1f}%",
-                "Price-only LSTM MAPE": f"{r['lstm']['metrics']['mape']:.1f}%",
-                "Risk-aware LSTM MAPE": f"{r['hybrid']['metrics']['mape']:.1f}%",
-                "Naive MAPE": f"{r['naive']['metrics']['mape']:.1f}%",
-            })
-        if rows:
-            st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
-        st.page_link(nav.get("validation"), label="Charts for each crisis in Model Validation",
-                     icon=":material/arrow_forward:")
-
     a, b = st.columns([2.2, 1], vertical_alignment="center")
     with a:
         ui.callout(
-            "<b>How to read these numbers.</b> Crude oil is close to a random walk, so a naive "
-            "“price stays the same” forecast is the honest bar for point accuracy, and day-to-day direction "
-            "is close to a coin flip. The platform's real strengths are the <b>calibrated risk range</b> and "
-            "the <b>news engine</b>, which more than doubles FinBERT's accuracy on oil headlines."
+            f"<b>How to read this.</b> The forecasts are about <b>{bt.accuracy('lstm', 1):.0f}% accurate a day "
+            f"ahead</b> and <b>{bt.accuracy('lstm', 30):.0f}% a month ahead</b> on data they never saw. Oil is close "
+            "to a random walk, so “price stays the same” is the honest bar for point accuracy; the extra value is in "
+            "the <b>calibrated risk range</b> and the <b>news engine</b>, which more than doubles FinBERT's "
+            "accuracy on oil headlines."
         )
     with b:
-        table = metrics_table(wf, lt, nlp, crisis)
+        table = metrics_table(wf, lt, nlp)
         st.download_button("Download all metrics (CSV)", table.to_csv(index=False).encode(), "model_metrics.csv",
                            "text/csv", icon=":material/download:", use_container_width=True)
+
+
+# ---------------------------------------------------------------------------
+# Backtests: hold-out timeline and crisis stress tests
+# ---------------------------------------------------------------------------
+def backtests_tab(ctx, wf):
+    bt = ctx.backtest
+    info = bt.test_info
+    st.write("")
+    with ui.card("Forecast vs actual on unseen data",
+                 f"{info['test_start']:%b %Y} – {info['test_end']:%b %Y} · each point is a forecast made N days earlier"):
+        choice = st.segmented_control("Horizon", list(HORIZON_CHOICES), default="30 days", key="bt_h",
+                                      label_visibility="collapsed") or "30 days"
+        k = HORIZON_CHOICES[choice]
+        ui.html_block(ui.accuracy_badges([(bt.accuracy(key, k), f"{MODEL_LABELS[key]} · {k}-day")
+                                          for key in ("lstm", "hybrid", "naive")], align="start"))
+        actual = bt.prediction_series("naive", k)["actual"]
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(x=actual.index, y=actual.values, name="Actual WTI",
+                                 line=dict(color=ui.BLUE, width=2), hovertemplate="$%{y:.2f}<extra>Actual</extra>"))
+        for key in ("lstm", "hybrid"):
+            pred = bt.prediction_series(key, k)["predicted"]
+            fig.add_trace(go.Scatter(x=pred.index, y=pred.values, name=MODEL_LABELS[key],
+                                     line=dict(color=COLORS[key], width=1.6),
+                                     hovertemplate="$%{y:.2f}<extra>" + MODEL_LABELS[key] + "</extra>"))
+        ui.style_fig(fig, height=340, yprefix="$")
+        ui.chart(fig)
+
+    with st.spinner("Training pre-crisis models (first run only, about a minute)…"):
+        crisis = get_crisis_tests(ctx.key, ctx.prices, ctx.dates, ctx.risk)
+    available = {k: r for k, r in crisis.items() if r.get("available")}
+    if not available:
+        st.info("Not enough price history to run the crisis stress tests.")
+        return
+
+    with ui.card("Crisis stress tests", "Fresh models trained only on data before each event, forecasting 30 days blind"):
+        choice = st.segmented_control("Event", [r["event"]["short"] for r in available.values()],
+                                      default=next(iter(available.values()))["event"]["short"], key="bt_event",
+                                      label_visibility="collapsed")
+        res = next((r for r in available.values() if r["event"]["short"] == choice), next(iter(available.values())))
+        _render_crisis(res)
+
+    with st.expander("Methodology"):
+        st.markdown(
+            "- **Hold-out split.** Models train on the first 80% of the daily history; the last 20% is never "
+            "seen during training or early stopping.\n"
+            "- **Walk-forward.** From every day in the hold-out period the models forecast 30 trading days ahead, "
+            "compared with what actually happened.\n"
+            "- **Benchmark.** The naive forecast assumes the price stays the same. Skill = 1 − MAPE(model) ÷ "
+            "MAPE(naive).\n"
+            "- **Intervals.** The price-only range comes from its hold-out errors; the risk-aware model learns its "
+            "own 10th/50th/90th percentiles with a quantile loss.\n"
+            "- **Crisis tests.** Separate models use only data available the day before each event."
+        )
+
+
+def _render_crisis(res):
+    st.caption(res["event"]["description"])
+    rows, actual_move = res["results"], res["actual_move"]
+    tiles = [ui.kpi("Actual 30-day move", ui.pct(actual_move), "", sub=f"from {ui.usd(res['origin_price'])}",
+                    accent=ui.BLUE)]
+    for key in ("lstm", "hybrid", "naive"):
+        m = rows[key]["metrics"]
+        if key == "naive":
+            tag = None
+        elif abs(m["predicted_move"]) < 1.0:  # under 1% is not a directional call
+            tag = ("No clear call", ui.SLATE)
+        elif np.sign(m["predicted_move"]) == np.sign(actual_move):
+            tag = ("Direction ✓", ui.GREEN)
+        else:
+            tag = ("Direction ✗", ui.RED)
+        tiles.append(ui.kpi(MODEL_LABELS[key], f"{m['mape']:.1f}%", " MAPE", tag=tag,
+                            sub=f"called {ui.pct(m['predicted_move'])}" if key != "naive" else "flat forecast",
+                            accent=COLORS[key]))
+    ui.kpi_grid(tiles)
+
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=res["context_dates"], y=res["context_prices"], name="Before the event",
+                             line=dict(color=ui.SUBTLE, width=1.8), hovertemplate="$%{y:.2f}<extra>History</extra>"))
+    x = [res["context_dates"][-1]] + list(res["forecast_dates"])
+    anchor = res["origin_price"]
+    fig.add_trace(go.Scatter(x=x, y=[anchor] + list(res["actual"]), name="What happened",
+                             line=dict(color=ui.BLUE, width=2.6), hovertemplate="$%{y:.2f}<extra>Actual</extra>"))
+    for key in ("lstm", "hybrid", "naive"):
+        fig.add_trace(go.Scatter(x=x, y=[anchor] + list(rows[key]["path"]), name=MODEL_LABELS[key],
+                                 line=dict(color=COLORS[key], width=2, dash="dash" if key == "naive" else "solid"),
+                                 hovertemplate="$%{y:.2f}<extra>" + MODEL_LABELS[key] + "</extra>"))
+    today_marker(fig, res["origin_date"], "Forecast made")
+    ui.style_fig(fig, height=340, yprefix="$")
+    ui.chart(fig)
 
 
 # ---------------------------------------------------------------------------
@@ -251,15 +331,23 @@ def lstm_tab(ctx, key, wf):
     name = MODEL_LABELS[key]
     tinfo = eng.train_info
 
+    bt = ctx.backtest
     st.write("")
     ui.kpi_grid([
-        ui.kpi("MAPE · day 30", f"{d['mape_30']:.2f}%", "", sub=f"naive {naive['mape_30']:.2f}%", accent=color),
+        ui.kpi("Accuracy · day 1", f"{bt.accuracy(key, 1):.2f}%", "", sub=f"naive {bt.accuracy('naive', 1):.2f}%",
+               accent=ui.GREEN),
+        ui.kpi("Accuracy · day 30", f"{bt.accuracy(key, 30):.2f}%", "",
+               sub=f"MAPE {d['mape_30']:.2f}% · naive {naive['mape_30']:.2f}%", accent=color),
         ui.kpi("RMSE · day 30", ui.usd(d["rmse_30"]), "", sub=f"naive {ui.usd(naive['rmse_30'])}"),
-        ui.kpi("MAE · day 30", ui.usd(d["mae_30"]), "", sub=f"naive {ui.usd(naive['mae_30'])}"),
         ui.kpi("R² · day 30", f"{d['r2_30']:.3f}", "", sub=f"naive {naive['r2_30']:.3f}"),
         ui.kpi("Direction · day 30", f"{d['dir_30']:.1f}%", "", sub="chance = 50%"),
         ui.kpi("Skill vs naive", f"{d['skill_30']:+.1f}%", "", sub="1 − MAPE ÷ naive MAPE"),
     ])
+
+    with ui.card("Predicted vs actual on unseen data",
+                 f"Trained on {bt.test_info['train_start']:%Y} – {bt.test_info['train_end']:%b %Y}, then "
+                 f"forecasting every day since"):
+        prediction_check(bt, key, color, name, widget_key=f"models_{key}")
 
     left, right = st.columns([1, 1.6], gap="medium")
     with left:
@@ -270,6 +358,7 @@ def lstm_tab(ctx, key, wf):
                 ("Inputs per day", "relative price" + (" + OVX risk" if eng.uses_risk else "")),
                 ("Window → horizon", f"{eng.seq_length} → {eng.output_days} trading days"),
                 ("Trainable parameters", f"{param_count(eng.model):,}"),
+                ("Pattern ensemble", f"{eng.patterns.k} nearest analogues · {eng.pattern_weight:.0%} weight"),
                 ("Loss", "Pinball at 10/50/90%" if eng.quantiles else "Mean squared error"),
                 ("Optimiser", "Adam, lr 0.001, grad clip 1.0"),
                 ("Samples", f"{tinfo['n_train']:,} train · {tinfo['n_val']:,} validation"),
@@ -359,12 +448,9 @@ def lstm_tab(ctx, key, wf):
                 ui.chart(fig)
         with right:
             with ui.card("Learned range vs risk input", "Width of the day-30 80% range as market stress rises"):
-                levels = np.round(np.linspace(0, 1, 11), 2)
-                widths = []
-                for lv in levels:
-                    q = ctx.hybrid.forecast_quantiles(ctx.prices, lv)
-                    widths.append(q["upper"][-1] - q["lower"][-1])
-                fig = go.Figure(go.Bar(x=levels, y=widths, marker=dict(color=rgba(color, 0.8)),
+                curve = risk_curve(ctx)
+                widths = curve["upper"] - curve["lower"]
+                fig = go.Figure(go.Bar(x=curve["levels"], y=widths, marker=dict(color=rgba(color, 0.8)),
                                        hovertemplate="risk %{x:.1f}: $%{y:.2f} wide<extra></extra>"))
                 ui.style_fig(fig, height=300, legend=False, yprefix="$", hovermode="closest")
                 _axis_title(fig, "Risk input (0 calm → 1 extreme)")

@@ -16,16 +16,19 @@ real, so the interface can label offline data honestly.
 from __future__ import annotations
 
 import datetime as dt
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pandas as pd
+
+from config import HISTORY_START, get_logger
 
 try:
     import yfinance as yf
 except ImportError:  # pragma: no cover - handled by the fallback path
     yf = None
 
-HISTORY_START = "2000-01-01"   # long-term model uses everything; the LSTMs train from 2010
+log = get_logger("market_data")
 
 SYMBOLS = {
     "wti": "CL=F",
@@ -49,14 +52,18 @@ def _fetch_close(symbol: str, start: str = HISTORY_START) -> pd.Series:
     if hist is None or hist.empty or "Close" not in hist:
         raise ValueError(f"Yahoo Finance returned no data for {symbol}")
 
-    close = hist["Close"].astype(float)
+    close = pd.to_numeric(hist["Close"], errors="coerce").astype(float)
     index = pd.to_datetime(close.index)
     if index.tz is not None:
         index = index.tz_localize(None)
     close.index = index.normalize()
-    close = close[~close.index.duplicated(keep="last")].sort_index().dropna()
-    if len(close) < 50:
+    close = close[~close.index.duplicated(keep="last")].sort_index()
+    close = close[np.isfinite(close)]
+    if len(close) < 250:
         raise ValueError(f"Too little history for {symbol} ({len(close)} rows)")
+    stale_days = (pd.Timestamp.today().normalize() - close.index[-1]).days
+    if stale_days > 10:
+        log.warning("%s data is %d days old (last %s)", symbol, stale_days, close.index[-1].date())
     return close
 
 
@@ -153,41 +160,27 @@ def load_market_data() -> dict:
         quotes      dict[str, (latest, pct_change)]
         fetched_at  datetime of the download
     """
-    live: dict[str, bool] = {}
+    # The four downloads are independent network calls, so run them in parallel.
+    with ThreadPoolExecutor(max_workers=len(SYMBOLS)) as pool:
+        futures = {name: pool.submit(_fetch_close, symbol) for name, symbol in SYMBOLS.items()}
+    fetched, live = {}, {}
+    for name, future in futures.items():
+        try:
+            fetched[name] = future.result()
+            live[name] = True
+        except Exception as exc:  # network, rate limit, parsing...
+            log.warning("%s download failed (%s); using a labelled offline substitute", SYMBOLS[name], exc)
+            live[name] = False
 
-    try:
-        wti = clean_wti(_fetch_close(SYMBOLS["wti"]))
-        live["wti"] = True
-    except Exception as exc:  # network, rate-limit, parsing...
-        print(f"[market_data] WTI download failed ({exc}); using offline sample data.")
-        wti = _fallback_wti()
-        live["wti"] = False
-
-    try:
-        brent = _fetch_close(SYMBOLS["brent"])
-        live["brent"] = True
-    except Exception as exc:
-        print(f"[market_data] Brent download failed ({exc}); deriving from WTI.")
-        brent = _fallback_brent(wti)
-        live["brent"] = False
-
-    try:
-        ovx = _fetch_close(SYMBOLS["ovx"])
-        live["ovx"] = True
-    except Exception as exc:
-        print(f"[market_data] OVX download failed ({exc}); using realised volatility.")
-        ovx = _fallback_ovx(wti)
-        live["ovx"] = False
-
-    try:
-        usdinr = _fetch_close(SYMBOLS["usdinr"])
-        # Yahoo occasionally prints obviously broken INR ticks; drop them.
-        usdinr = usdinr[(usdinr > 30) & (usdinr < 200)]
-        live["usdinr"] = True
-    except Exception as exc:
-        print(f"[market_data] USD/INR download failed ({exc}); using an estimate.")
+    wti = clean_wti(fetched["wti"]) if live["wti"] else _fallback_wti()
+    brent = fetched["brent"] if live["brent"] else _fallback_brent(wti)
+    ovx = fetched["ovx"] if live["ovx"] else _fallback_ovx(wti)
+    if live["usdinr"]:
+        usdinr = fetched["usdinr"]
+        usdinr = usdinr[(usdinr > 30) & (usdinr < 200)]  # drop occasional broken INR ticks
+    else:
         usdinr = _fallback_usdinr()
-        live["usdinr"] = False
+    log.info("market data: %d WTI days to %s, live=%s", len(wti), wti.index[-1].date(), live)
 
     wti_df = wti.to_frame("Price")
     wti_df.index.name = "Date"

@@ -22,46 +22,14 @@ st.set_page_config(
 import core  # noqa: E402
 import nav  # noqa: E402
 import ui  # noqa: E402
-from views import assistant, forecast, india, models, news, outlook, overview, scenarios, validation  # noqa: E402
+from config import get_logger  # noqa: E402
+from views import assistant, forecast, india, models, news, outlook, overview, scenarios  # noqa: E402
 
+log = get_logger("app")
 ASSETS = Path(__file__).parent / "assets"
 
 ui.inject_css()
 st.logo(str(ASSETS / "logo.svg"), size="large", icon_image=str(ASSETS / "icon.svg"))
-
-
-# ---------------------------------------------------------------------------
-# First-load boot screen
-# ---------------------------------------------------------------------------
-def boot():
-    holder = st.empty()
-    with holder.container():
-        ui.html_block(
-            """<div class="gc-boot">
-            <div class="gc-eyebrow">Energy intelligence platform</div>
-            <h2>Preparing your market workspace</h2>
-            <p>Fetching live prices and news and loading the AI models. This takes under a minute
-            (models are retrained once per trading day); after that every page loads instantly.</p></div>"""
-        )
-        _, mid, _ = st.columns([1, 2, 1])
-        bar = mid.progress(0.0, text="Starting…")
-
-    def progress(i, label):
-        bar.progress(i / len(core.BOOT_STEPS), text=f"{label}…")
-
-    try:
-        core.get_context(progress)
-    except Exception as exc:  # show a clear, recoverable error instead of a stack dump
-        holder.empty()
-        st.error("The platform could not start. Check your internet connection and try again.")
-        with st.expander("Technical details"):
-            st.exception(exc)
-        if st.button("Retry", type="primary"):
-            st.cache_data.clear()
-            st.rerun()
-        st.stop()
-    holder.empty()
-    st.session_state.booted = True
 
 
 # ---------------------------------------------------------------------------
@@ -78,8 +46,8 @@ pages = {
         page("news", news.render, "News & Risk", ":material/public:"),
     ],
     "Forecasting": [
-        page("forecast", forecast.render, "Short-term Forecast", ":material/show_chart:"),
-        page("outlook", outlook.render, "Long-term Outlook", ":material/timeline:"),
+        page("forecast", forecast.render, "30-day Forecast", ":material/show_chart:"),
+        page("outlook", outlook.render, "3-year Outlook", ":material/timeline:"),
         page("scenarios", scenarios.render, "Scenario Lab", ":material/tune:"),
     ],
     "India": [
@@ -87,46 +55,81 @@ pages = {
     ],
     "Intelligence": [
         page("models", models.render, "Models & Accuracy", ":material/analytics:"),
-        page("validation", validation.render, "Model Validation", ":material/verified:"),
         page("assistant", assistant.render, "AI Analyst", ":material/forum:"),
     ],
 }
-
 current = st.navigation(pages)
+
+
+# ---------------------------------------------------------------------------
+# First-load boot screen
+# ---------------------------------------------------------------------------
+def boot():
+    holder = st.empty()
+    with holder.container():
+        ui.state("Preparing your workspace",
+                 "Loading live prices, news and the AI models. Models retrain once per trading day.",
+                 eyebrow="Energy intelligence")
+        _, mid, _ = st.columns([1, 2, 1])
+        bar = mid.progress(0.0, text="Starting…")
+
+    def progress(i, label):
+        bar.progress(i / len(core.BOOT_STEPS), text=f"{label}…")
+
+    try:
+        core.get_context(progress)
+    except Exception:
+        log.exception("startup failed")
+        holder.empty()
+        ui.state("Couldn't start the platform",
+                 "Check your internet connection, then retry. Details are in the terminal log.",
+                 eyebrow="Startup error")
+        _, mid, _ = st.columns([2, 1, 2])
+        if mid.button("Retry", type="primary", use_container_width=True):
+            core.refresh_market_data()
+            core.refresh_news()
+            st.rerun()
+        st.stop()
+    holder.empty()
+    st.session_state.booted = True
+
 
 if not st.session_state.get("booted"):
     boot()
 
 
 # ---------------------------------------------------------------------------
-# Sidebar status panel
+# Sidebar status
 # ---------------------------------------------------------------------------
-def sidebar_status():
-    ctx = core.get_context()
-    live_count = sum(ctx.live.values())
-    market_pill = (ui.pill("Market data live", "live") if ctx.all_live
-                   else ui.pill(f"Market data {live_count}/4 live", "warn"))
-    news_pill = (ui.pill("News feed live", "live") if ctx.news["live"]
-                 else ui.pill("News: offline sample", "warn"))
-    nlp_pill = ui.pill("FinBERT loaded", "live") if ctx.nlp.available else ui.pill("FinBERT offline", "warn")
+def sidebar_status(ctx):
+    live = sum(ctx.live.values())
+    data = ui.pill(f"Live data · {ctx.last_date:%d %b}", "live") if live == len(ctx.live) else \
+        ui.pill(f"{live}/{len(ctx.live)} data feeds live", "warn")
+    news_pill = ui.pill("News live", "live") if ctx.news["live"] else ui.pill("News: sample", "warn")
     with st.sidebar:
         st.divider()
-        ui.html_block(
-            f"""<div style="display:flex;flex-direction:column;gap:8px;align-items:flex-start">
-            {market_pill}{news_pill}{nlp_pill}
-            <div class="gc-subtle" style="margin-top:4px">Prices as of {ctx.last_date:%d %b %Y} ·
-            news scored {ctx.news['timestamp']:%H:%M}</div></div>"""
-        )
+        ui.html_block(f'<div style="display:flex;flex-wrap:wrap;gap:6px">{data}{news_pill}</div>'
+                      f'<div class="gc-subtle" style="margin-top:8px">News scored at {ctx.news["timestamp"]:%H:%M}</div>')
         c1, c2 = st.columns(2)
-        if c1.button("News", icon=":material/refresh:", use_container_width=True,
-                     help="Fetch and score the latest headlines"):
+        if c1.button("News", icon=":material/refresh:", use_container_width=True, help="Fetch the latest headlines"):
             core.refresh_news()
             st.rerun()
-        if c2.button("Prices", icon=":material/sync:", use_container_width=True,
-                     help="Re-download market data (models retrain only if there is a new trading day)"):
+        if c2.button("Prices", icon=":material/sync:", use_container_width=True, help="Re-download market data"):
             core.refresh_market_data()
             st.rerun()
 
 
-sidebar_status()
-current.run()
+# ---------------------------------------------------------------------------
+# Run the selected page with a friendly error boundary
+# ---------------------------------------------------------------------------
+try:
+    sidebar_status(core.get_context())
+    current.run()
+except Exception:  # st.rerun()/st.stop() raise BaseException subclasses, so they pass through
+    log.exception("page '%s' failed", current.title)
+    ui.state("Something went wrong on this page",
+             "The error has been logged. Try again, or refresh the data from the sidebar.",
+             eyebrow=current.title)
+    _, mid, _ = st.columns([2, 1, 2])
+    if mid.button("Try again", type="primary", use_container_width=True):
+        st.rerun()

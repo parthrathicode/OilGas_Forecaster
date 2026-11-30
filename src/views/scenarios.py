@@ -27,7 +27,11 @@ def signed(value, symbol, decimals=2):
     return f"{sign}{symbol}{abs(value):,.{decimals}f}"
 
 
-def _apply_preset(name, news_risk, inr_rate):
+def _apply_preset(news_risk, inr_rate):
+    name = st.session_state.get("sc_preset")
+    st.session_state.sc_preset = None  # chips act as one-shot buttons
+    if not name:
+        return
     if name == "Reset":
         values = {"sc_supply": 0.0, "sc_demand": 0.0, "sc_risk": round(news_risk, 2)}
         st.session_state["sc_inr"] = round(inr_rate, 1)
@@ -47,23 +51,14 @@ def render():
     st.session_state.setdefault("sc_elasticity", 0.25)
     st.session_state.setdefault("sc_speed", 7)
 
-    ui.page_header(
-        "Forecasting",
-        "Scenario lab",
-        "Stress-test the 30-day outlook. Supply and demand shocks are layered on the risk-aware LSTM using a "
-        "transparent price-elasticity model; the risk input feeds the network directly.",
-    )
+    ui.page_header("Forecasting", "Scenario lab",
+                   "What if supply, demand or risk changes? Pick a preset or move the sliders.")
 
     controls, results = st.columns([1, 2.1], gap="medium")
     with controls:
-        with ui.card("Shock inputs"):
-            ui.html_block('<div class="gc-subtle" style="margin-bottom:6px">Presets</div>')
-            p1, p2 = st.columns(2)
-            for i, name in enumerate(list(PRESETS) + ["Reset"]):
-                (p1 if i % 2 == 0 else p2).button(
-                    name, key=f"preset_{name}", use_container_width=True,
-                    on_click=_apply_preset, args=(name, news_risk, ctx.inr_rate),
-                )
+        with ui.card("Your scenario", "Start from a preset, then fine-tune"):
+            st.pills("Presets", list(PRESETS) + ["Reset"], key="sc_preset", on_change=_apply_preset,
+                     args=(news_risk, ctx.inr_rate), label_visibility="collapsed")
             st.slider("Supply change (million bbl/day)", -4.0, 4.0, step=0.25, key="sc_supply",
                       help="Negative = supply lost (OPEC+ cut, outage, blockade). Positive = extra supply.")
             st.slider("Demand shock (% of world demand)", -5.0, 5.0, step=0.5, key="sc_demand",
@@ -87,8 +82,8 @@ def render():
     base_q = ctx.hybrid.forecast_quantiles(ctx.prices, news_risk)
     scen_q = ctx.hybrid.forecast_quantiles(ctx.prices, risk)
 
-    supply_pct = -(supply / GLOBAL_DEMAND_MBD * 100) / elasticity
-    demand_pct = demand / elasticity
+    supply_pct = -(supply / GLOBAL_DEMAND_MBD * 100) / elasticity + 0.0  # + 0.0 turns -0.0 into 0.0
+    demand_pct = demand / elasticity + 0.0
     total_pct = supply_pct + demand_pct
     t = np.arange(1, len(base_q["median"]) + 1)
     ramp = 1 - np.exp(-t / speed)
@@ -101,24 +96,26 @@ def render():
     delta = scenario[-1] - baseline[-1]
 
     brent_scenario = ctx.brent * scenario[-1] / ctx.spot
+    brent_baseline = ctx.brent * baseline[-1] / ctx.spot
     fuel_now = estimate_indian_fuel_prices(ctx.india["indian_basket_usd"], ctx.inr_rate)
     fuel_scen = estimate_indian_fuel_prices(indian_basket_from_brent(brent_scenario), fx)
     petrol_delta = fuel_scen["estimated_petrol_inr"] - fuel_now["estimated_petrol_inr"]
-    bill = import_bill_impact(brent_scenario - ctx.brent, fx)
+    # The scenario's own effect: compare with the baseline path, not with today's price.
+    bill = import_bill_impact(brent_scenario - brent_baseline, fx)
 
     with results:
         ui.kpi_grid([
             ui.kpi("Scenario · day 30", ui.usd(scenario[-1]), "/bbl", (scenario[-1] / ctx.spot - 1) * 100,
-                   sub="vs spot", accent=ui.ACCENT),
+                   sub="vs today", accent=ui.ACCENT),
             ui.kpi("vs baseline", signed(delta, "$"), "/bbl", (scenario[-1] / baseline[-1] - 1) * 100,
                    sub=f"baseline {ui.usd(baseline[-1])}"),
             ui.kpi("Petrol estimate", ui.inr(fuel_scen["estimated_petrol_inr"]), "/L", None,
                    sub=f"{signed(petrol_delta, '₹')}/L vs today", accent=ui.TEAL),
             ui.kpi("India import bill", signed(bill["usd_billion"], "$", 1) + "bn", "/yr", None,
-                   sub=f"{signed(bill['inr_crore'], '₹', 0)} crore a year"),
+                   sub=f"vs baseline · {signed(bill['inr_crore'], '₹', 0)} crore"),
         ])
         with ui.card("Baseline vs scenario · next 30 trading days"):
-            history = ctx.df["Price"].iloc[-63:]
+            history = ctx.df["Price"].iloc[-30:]
             x = [history.index[-1]] + list(ctx.forecast_dates)
             anchor = ctx.spot
             fig = go.Figure()
@@ -128,34 +125,30 @@ def render():
             fig.add_trace(ui.band_trace(x, [anchor] + list(lower), [anchor] + list(upper),
                                         rgba(ui.ACCENT, 0.14), "Scenario 80% range"))
             fig.add_trace(go.Scatter(x=x, y=[anchor] + list(baseline), name="Baseline (today's news risk)",
-                                     mode="lines", line=dict(color=ui.SLATE, width=2, dash="dash"),
+                                     mode="lines+markers", marker=dict(size=3),
+                                     line=dict(color=ui.SLATE, width=2, dash="dash"),
                                      hovertemplate="$%{y:.2f}<extra>Baseline</extra>"))
-            fig.add_trace(go.Scatter(x=x, y=[anchor] + list(scenario), name="Scenario", mode="lines",
+            fig.add_trace(go.Scatter(x=x, y=[anchor] + list(scenario), name="Scenario", mode="lines+markers",
+                                     marker=dict(size=3),
                                      line=dict(color=ui.ACCENT, width=2.8),
                                      hovertemplate="$%{y:.2f}<extra>Scenario</extra>"))
             today_marker(fig, history.index[-1])
             ui.style_fig(fig, height=360, yprefix="$")
             ui.chart(fig)
 
-        a, b = st.columns(2, gap="medium")
-        with a:
-            with ui.card("Where the change comes from", "Contribution to the day-30 price vs baseline"):
+        with ui.card("What changed", "Price impact ≈ shock as % of world demand ÷ elasticity, phased in over "
+                                     "a few days; risk feeds the LSTM directly"):
+            a, b = st.columns(2, gap="large")
+            with a:
                 ui.stat_list([
                     ("Supply shock", f"{supply_pct:+.1f}%  ({supply:+.2f} mb/d)"),
-                    ("Demand shock", f"{demand_pct:+.1f}%  ({demand:+.1f}% demand)"),
-                    ("Risk input (LSTM)", f"{risk_effect:+.2f} $/bbl  (risk {risk:.2f})"),
-                    ("Total vs baseline", f"{delta:+.2f} $/bbl"),
+                    ("Demand shock", f"{demand_pct:+.1f}%  ({demand:+.1f}% of demand)"),
+                    ("Risk input", f"{signed(risk_effect, '$')}  (risk {risk:.2f})"),
                 ])
-        with b:
-            with ui.card("India pass-through", f"At ₹{fx:.1f} per USD"):
+            with b:
                 ui.stat_list([
-                    ("Indian basket (scenario)", ui.usd(indian_basket_from_brent(brent_scenario))),
-                    ("Petrol estimate", f"{ui.inr(fuel_scen['estimated_petrol_inr'])}/L"),
-                    ("Diesel estimate", f"{ui.inr(fuel_scen['estimated_diesel_inr'])}/L"),
-                    ("Crude cost per litre", f"{ui.inr(fuel_scen['crude_inr_per_litre'])}"),
+                    ("Petrol / diesel", f"{ui.inr(fuel_scen['estimated_petrol_inr'])} / "
+                                        f"{ui.inr(fuel_scen['estimated_diesel_inr'])} per L"),
+                    ("Indian basket", ui.usd(indian_basket_from_brent(brent_scenario))),
+                    ("Exchange rate", f"₹{fx:.1f} per USD"),
                 ])
-        ui.callout(
-            "<b>How this works.</b> Price impact ≈ (shock as % of world demand) ÷ elasticity, phased in "
-            "exponentially. A 1 mb/d supply loss is ~1% of world demand, so with elasticity 0.25 it adds "
-            "roughly 4% to prices. The risk input changes the LSTM's own forecast and its learned range."
-        )
