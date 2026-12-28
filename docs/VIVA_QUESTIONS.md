@@ -112,10 +112,10 @@ Small models, dropout, weight decay, early stopping, a penalised ensemble, and c
 ## Evaluation
 
 **34. What is your accuracy?**
-For prices we report error and not accuracy: 8.9% on average at 30 days, 1.8% at one day. For news, 67.4% of 89 independent headlines. The Model accuracy page lists every model.
+Price accuracy is 98.2% one day ahead and 95.1% seven days ahead on the final test. That is 100% minus the average error. At 30 days it is 91.1%. For news, 67.4% of 89 independent headlines. On the validation years the LSTM scores 98.0% and 94.6%, the risk-aware LSTM 97.9% and 94.5%, and the random forest 98.0% and 94.5% at one and seven days. The Model accuracy page lists every model.
 
-**35. The old version said 98%. What happened?**
-That was 100 minus the average percentage miss one day ahead. A forecast that says "no change" scores 98.2%. The figure measured how slowly oil moves, so we removed it.
+**35. Does 98% mean the model is right 98% of the time?**
+No. It means the forecast missed the price by about 2% on average. A forecast that says "no change" also scores 98.2%, because oil moves slowly from one day to the next. We show both, so the number is not mistaken for skill.
 
 **36. MAE, RMSE or MAPE?**
 MAE is the average miss in dollars. RMSE punishes large misses more. MAPE is in percent, so different price levels can be compared.

@@ -6,7 +6,7 @@ import { Change, Counter, DirectionTag, Gauge, Go, Load, Page, Panel, Reveal, Se
 import { useApi, usePlatform } from '../lib/api'
 import { ago, day, inr, num, pct, signed, usd } from '../lib/format'
 import { C } from '../lib/palette'
-import type { Candles, IndiaData, MarketContext, Overview } from '../lib/types'
+import type { AccuracyReport, Candles, IndiaData, MarketContext, Overview } from '../lib/types'
 
 const RANGES = [{ value: '63', label: '3M' }, { value: '126', label: '6M' }, { value: '252', label: '1Y' }, { value: '756', label: '3Y' }, { value: '1260', label: '5Y' }, { value: 'all', label: 'All' }]
 const REGIME = [C.down, C.muted, C.up, C.scenario]
@@ -94,9 +94,7 @@ export default function Dashboard() {
             </Panel>
           </div>
         </div>
-        <Panel title="Model accuracy" note="On days and headlines the models never saw" className="mt-4" actions={<Go to="/accuracy">All models</Go>}>
-          <dl className="grid grid-cols-2 gap-x-8 gap-y-4 md:grid-cols-5">{([['Average error, 1 day', pct(o.accuracy.error1)], ['Average error, 30 days', pct(o.accuracy.error30)], ['Direction right, 30 days', pct(o.accuracy.direction30)], ['Inside the 95% range', pct(o.accuracy.inside95)], ['Headlines read correctly', pct(o.accuracy.news)]] as const).map(([k, v]) => <div key={k}><dt className="text-[13px] text-ink-3">{k}</dt><dd className="tnum text-[22px] font-semibold text-ink">{v}</dd></div>)}</dl>
-        </Panel>
+        <ModelPanel />
         {o.news && <Panel title="Latest headlines" className="mt-4" actions={<Go to="/news">All {o.news.count}</Go>}>
           <ul className="grid gap-x-10 md:grid-cols-2">{o.news.top.map((h) => <li key={h.title} className="flex items-start justify-between gap-4 border-t border-line py-3"><div className="min-w-0"><a href={h.link || undefined} target="_blank" rel="noreferrer noopener" className="text-[14.5px] leading-snug text-ink hover:underline">{h.title}</a><p className="mt-0.5 text-[13px] text-ink-3">{h.source}, {ago(h.published)}</p></div><DirectionTag value={h.direction} /></li>)}</ul></Panel>}
       </>)}</Load>
@@ -119,6 +117,14 @@ function Sources({ o }: { o: Overview }) {
     <div><h2 className="text-[14.5px]">Where the data comes from</h2><Go to="/lab?tab=data">Data checks</Go></div>
     {rows.map(([on, name, state, what]) => <div key={name} className="min-w-[230px] flex-1"><p className="flex flex-wrap items-center gap-x-2"><span className={`h-2 w-2 rounded-full ${on ? 'live-dot bg-up' : 'bg-ink-3'}`} /><b className="font-medium text-ink">{name}</b><span>{state}</span></p><p className="mt-0.5 text-[13px] text-ink-3">{what}</p></div>)}
   </section>
+}
+
+const SHOWN = ['ensemble', 'lstm', 'v3_hybrid', 'random_forest', 'xgboost', 'transformer', 'random_walk']
+function ModelPanel() {
+  const a = useApi<AccuracyReport>('lab/accuracy').data
+  return <Panel title="Model accuracy" note="Price accuracy one day ahead: 100% minus the average error, on days the model never saw. No change is the simple benchmark" className="mt-4" actions={<Go to="/accuracy">{a ? `All ${a.models.length} models` : 'All models'}</Go>}>
+    {a ? <dl className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4 xl:grid-cols-7">{SHOWN.map((k) => a.models.find((m) => m.key === k)!).map((m) => <div key={m.key}><dt className="text-[13px] text-ink-3">{m.key === 'random_walk' ? 'No change' : m.model}</dt><dd className="tnum text-[22px] font-semibold text-ink">{pct(100 - m.scores['1'].mape)}</dd><dd className="text-[12.5px]">7 days: {pct(100 - m.scores['7'].mape)}</dd></div>)}</dl> : <Skeleton className="h-16" />}
+  </Panel>
 }
 
 function FuelPanel({ o }: { o: Overview }) {

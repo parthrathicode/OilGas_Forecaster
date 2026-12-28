@@ -3,8 +3,8 @@ Accuracy of every price model on the same days: artifacts/accuracy.json.
 
     python src/training/report_accuracy.py
 
-The fifteen candidates were compared by walk-forward validation on 2015 to 2023, so that is the
-only period on which all of them can be scored side by side. The forecasts were stored when the
+All candidates and the two previous LSTMs were compared by walk-forward validation on 2015 to 2023,
+so that is the only period on which all of them can be scored side by side. The forecasts were stored when the
 comparison was run; this script trains nothing.
 """
 from __future__ import annotations
@@ -23,6 +23,9 @@ from forecasting.shortterm import MEMBERS, stack_weights  # noqa: E402
 from report_short import KEY_HORIZONS, NAMES, clean  # noqa: E402
 
 
+NAMES = {**NAMES, "v3_lstm": "LSTM + pattern matching", "v3_hybrid": "Risk-aware LSTM"}
+
+
 def main():
     data = load_dataset()
     stored = {p.stem[4:]: np.load(p) for p in WORK_DIR.glob("oof_*.npz")}
@@ -31,6 +34,9 @@ def main():
     for name, z in stored.items():
         assert np.array_equal(z["origins"], origins), f"{name} was scored on other days"
         paths[name] = np.broadcast_to(z["log_path"], (len(origins), 30)).astype(float)
+    previous = [np.load(WORK_DIR / f"fold_v3_{k}.npz") for k in range(len(FOLDS))]
+    assert np.array_equal(np.concatenate([z["origins"] for z in previous]), origins), "the previous LSTMs were scored on other days"
+    paths.update({name: np.concatenate([z[name] for z in previous]).astype(float) for name in ("v3_lstm", "v3_hybrid")})
     # The blend is scored on each period with weights learned from the other three.
     fold = np.concatenate([[i] * len(data.fold_indices(a, b)[1]) for i, (a, b) in enumerate(FOLDS)])
     scale, target = data.scale[origins], data.targets[origins]

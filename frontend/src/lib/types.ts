@@ -16,7 +16,7 @@ export interface Overview {
   forecast: { day30: number; change: number; lo80: number; hi80: number; lo95: number; hi95: number; volatility: number; volatility_rank: number }
   news: NewsSummary | null; pump: Record<Fuel, number>; linked: Record<Fuel, number>
   outlook: { month12: number; lo80: number; hi80: number }
-  history: { date: string[]; price: number[] }; accuracy: { error1: number; error30: number; direction30: number; inside95: number; news: number }
+  history: { date: string[]; price: number[] }
   path: { date: string[]; projected: number[]; predicted: Series; median: number[]; lo80: number[]; hi80: number[]; lo95: number[]; hi95: number[] }
 }
 export interface ChartEvent { date: string; label: string }

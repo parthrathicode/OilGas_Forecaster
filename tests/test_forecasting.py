@@ -120,9 +120,10 @@ def test_accuracy_report_compares_like_with_like():
     from config import ARTIFACT_DIR
     from forecasting.protocol import DEV_END
     report = json.loads((ARTIFACT_DIR / "accuracy.json").read_text(encoding="utf-8"))
-    assert report["period"][1] == DEV_END and len(report["models"]) == 17
+    assert report["period"][1] == DEV_END and len(report["models"]) == 19
     for h in ("1", "7", "15", "30"):
         assert len({m["scores"][h]["n"] for m in report["models"]}) == 1
+    assert {"lstm", "v3_hybrid", "random_forest"} <= {m["key"] for m in report["models"]}
     still = next(m for m in report["models"] if m["key"] == "random_walk")
     assert still["scores"]["30"]["skill_rmse"] == 0 and still["scores"]["30"]["direction"] is None
 

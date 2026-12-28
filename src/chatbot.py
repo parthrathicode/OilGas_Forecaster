@@ -397,11 +397,11 @@ class MarketAnalyst:
     def _accuracy(self, _):
         r = self.p.lab("short_term")
         m, protocol = r["metrics"], r["protocol"]
-        rows = [[f"{h} day{'s' if h != '1' else ''}", *(f"{m[k][h]['mape']:.2f}%" for k in ("ensemble", "random_walk", "v3_lstm")), f"{m['ensemble'][h]['skill_rmse']:+.2f}%"] for h in ("1", "7", "15", "30")]
+        rows = [[f"{h} day{'s' if h != '1' else ''}", f"{100 - m['ensemble'][h]['mape']:.1f}%", *(f"{m[k][h]['mape']:.2f}%" for k in ("ensemble", "random_walk", "v3_lstm")), f"{m['ensemble'][h]['skill_rmse']:+.2f}%"] for h in ("1", "7", "15", "30")]
         coverage = r["intervals"]
         return self._reply(
-            f"#### Forecast accuracy on unseen data\n\nAverage miss (MAPE) on {protocol['n_test']} trading days from {protocol['test_start']}, lower is better:\n\n" +
-            _table(["Horizon", "This model", "Random walk", "Previous version", "Skill vs random walk"], rows) +
+            f"#### Forecast accuracy on unseen data\n\nScored on {protocol['n_test']} trading days from {protocol['test_start']}. Price accuracy is 100% minus the average miss (MAPE):\n\n" +
+            _table(["Horizon", "Price accuracy", "Average miss", "Random walk miss", "Previous version miss", "Skill vs random walk"], rows) +
             f"\n\n**The median does not beat a random walk**, and no model tested here did so reliably. The range is where the model earns its place: the 80% band held {coverage['v4_80']['mean_coverage']:.0f}% of outcomes and the 95% band {coverage['v4_95']['mean_coverage']:.0f}%.",
             "accuracy", chart={"type": "bars", "title": "MAPE by horizon", "unit": "%", "x": ["1 day", "7 days", "15 days", "30 days"],
                                "series": [{"name": n, "role": role, "values": [m[k][h]["mape"] for h in ("1", "7", "15", "30")]} for n, k, role in

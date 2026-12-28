@@ -166,7 +166,7 @@ The starting path is the trained forecast. The risk control sets the width throu
 
 **Tests.** Diebold-Mariano with a Newey-West variance and small-sample correction, because overlapping 30-day errors are related. McNemar for two classifiers on the same headlines.
 
-**Why there is no "accuracy %" for prices.** 100 − MAPE gives 98.2% one day ahead for a forecast that says nothing ever changes. It measures how slowly oil moves and not how good a model is.
+**Price accuracy.** The app shows 100% − MAPE as "price accuracy". 98% means the forecast missed the real price by 2% on average. It is not the share of correct calls. A forecast that says nothing ever changes also gets 98.2% one day ahead, because oil moves slowly, so "no change" is always listed beside the models. Skill is judged by the comparison with it.
 
 ## 12. Explanations
 

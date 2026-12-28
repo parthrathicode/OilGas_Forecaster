@@ -305,19 +305,12 @@ class Platform:
                          "lo95": q[29, 0], "hi95": q[29, 4], "volatility": level["volatility"], "volatility_rank": level["rank"]},
             "news": self._news_summary(), "pump": {k: india.reference()["pump"][k]["retail"] for k in india.FUELS},
             "linked": {k: fuel[f"estimated_{k}_inr"] for k in india.FUELS}, "basket": base["basket"],
-            "accuracy": self._accuracy_summary(),
             "outlook": {"month12": self.outlook["table"]["price"].iloc[11], "lo80": self.outlook["table"]["q10"].iloc[11],
                         "hi80": self.outlook["table"]["q90"].iloc[11]},
             "history": {"date": self.data.dates[-1300:], "price": self.data.price[-1300:]},
             "path": {"date": f["dates"], "projected": self._projected(), "predicted": self._predicted(self.data.dates[-45:]),
                      "median": q[:, 2], "lo80": q[:, 1], "hi80": q[:, 3], "lo95": q[:, 0], "hi95": q[:, 4]},
         })
-
-    def _accuracy_summary(self) -> dict:
-        short, news = self.lab("short_term"), self.lab("nlp")
-        m = short["metrics"]["ensemble"]
-        return {"error1": m["1"]["mape"], "error30": m["30"]["mape"], "direction30": m["30"]["direction"],
-                "inside95": short["intervals"]["v4_95"]["mean_coverage"], "news": news["independent"]["v4"]["accuracy"]}
 
     def _news_summary(self):
         if not self.news:

@@ -20,7 +20,7 @@
 
 **In short:** the price forecast stopped losing to "no change" but does not beat it. The gains are in the range, which follows the options market, and in reading news.
 
-The previous interface showed "98.1% accuracy". That was 100 minus the average percentage miss one day ahead. "No change" scores 98.2% on the same measure, so it says nothing about skill and has been removed.
+**Price accuracy** in the app is 100% minus the average error. It says how close a forecast was, not how often a call was right. "No change" scores 98.2% one day ahead on the same measure, so it is always shown beside the models.
 
 ## 30-day forecast
 
@@ -155,9 +155,35 @@ Walk-forward forecasts for 2,160 days from 2015-01-01 to 2023-08-03, the years u
 | LightGBM | 2.02% | 5.47% | 8.16% | 12.07% | 8.38 | 45.6% | 47.9% |
 | Random Forest | 2.03% | 5.45% | 8.14% | 12.08% | 8.41 | 46.8% | 47.8% |
 | Temporal CNN | 2.06% | 5.51% | 8.44% | 12.12% | 8.56 | 45.9% | 48.4% |
+| Risk-aware LSTM | 2.06% | 5.48% | 8.21% | 12.20% | 8.54 | 48.3% | 44.9% |
 | GRU | 2.04% | 5.51% | 8.23% | 12.26% | 8.80 | 49.6% | 50.7% |
+| LSTM + pattern matching | 2.06% | 5.50% | 8.29% | 12.38% | 8.65 | 47.9% | 44.6% |
 | 20-day moving average | 5.62% | 7.78% | 10.01% | 13.44% | 9.16 | 44.0% | 49.9% |
 | Elastic Net | 2.02% | 5.44% | 8.02% | 13.73% | 10.31 | 50.8% | 51.2% |
+
+Price accuracy, which is 100% minus the average error:
+
+| Model | 1 day | 7 days | 15 days | 30 days |
+|---|---|---|---|---|
+| Attention LSTM | 97.97% | 94.69% | 92.03% | 88.20% |
+| Ridge regression | 97.98% | 94.65% | 92.16% | 88.32% |
+| No change | 97.98% | 94.64% | 91.94% | 88.12% |
+| **This version (v4)** | 97.98% | 94.64% | 91.94% | 88.11% |
+| Random walk with drift | 97.98% | 94.61% | 91.90% | 88.04% |
+| ARIMA(1,0,1) | 97.98% | 94.61% | 91.90% | 88.03% |
+| LSTM | 97.98% | 94.60% | 91.78% | 87.97% |
+| Stacked LSTM | 97.97% | 94.60% | 91.87% | 88.02% |
+| Extra Trees | 97.98% | 94.57% | 91.91% | 88.10% |
+| Transformer | 97.96% | 94.56% | 91.87% | 88.22% |
+| Elastic Net | 97.98% | 94.56% | 91.98% | 86.27% |
+| Random Forest | 97.97% | 94.55% | 91.86% | 87.92% |
+| XGBoost | 97.98% | 94.53% | 91.83% | 87.99% |
+| LightGBM | 97.97% | 94.53% | 91.84% | 87.93% |
+| Risk-aware LSTM | 97.94% | 94.52% | 91.79% | 87.80% |
+| LSTM + pattern matching | 97.94% | 94.50% | 91.71% | 87.62% |
+| GRU | 97.96% | 94.49% | 91.77% | 87.74% |
+| Temporal CNN | 97.94% | 94.49% | 91.56% | 87.88% |
+| 20-day moving average | 94.38% | 92.22% | 89.99% | 86.56% |
 
 Prices rose in 57.1% of the 30-day windows, so always saying "up" would score that much on direction.
 

@@ -28,7 +28,7 @@ You need Windows and Python 3.11. You do not need a GPU, Node.js or any paid key
 | **World map** | Producers, importers, sea routes, eight sea passages by quarter, news placed where it happens |
 | **Scenarios** | 13 controls and 7 ready stories, from a closed Strait of Hormuz to a weak rupee |
 | **India impact** | 30-day petrol and diesel forecast, then from dollars a barrel to rupees a litre: taxes, margins, import bill, fuel calculator |
-| **Model accuracy** | All 17 price models side by side, plus the range, news and 3-year models |
+| **Model accuracy** | What each of the 19 price models does and how it scored, plus the range, news and 3-year models |
 | **Model Lab** | Every model's design, scores, errors, explanations, stress tests and data checks |
 | **Analyst** | Answers questions from the platform's own numbers. Works without internet. Gemini is optional |
 | **Presentation** | 20 slides with live charts, keyboard control, speaker notes and a timer |

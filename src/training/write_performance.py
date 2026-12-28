@@ -32,6 +32,8 @@ def signed(v, digits=2):
 
 def accuracy_section(a: dict) -> str:
     days = ("1", "7", "15", "30")
+    accuracy = [["**This version (v4)**" if m["key"] == "ensemble" else "No change" if m["key"] == "random_walk" else m["model"], *(f"{100 - m['scores'][d]['mape']:.2f}%" for d in days)]
+                for m in sorted(a["models"], key=lambda m: m["scores"]["7"]["mape"])]
     rows = [["**This version (v4)**" if m["key"] == "ensemble" else "No change" if m["key"] == "random_walk" else m["model"], *(f"{m['scores'][d]['mape']:.2f}%" for d in days),
              f"{m['scores']['30']['rmse']:.2f}", *("no call" if m["key"] == "random_walk" else f"{m['scores'][d]['direction']:.1f}%" for d in ("7", "30"))]
             for m in sorted(a["models"], key=lambda m: m["scores"]["30"]["mape"])]
@@ -40,6 +42,10 @@ def accuracy_section(a: dict) -> str:
 Walk-forward forecasts for {a['days']:,} days from {a['period'][0]} to {a['period'][1]}, the years used to choose the models. Each day was forecast by a model trained only on earlier years. The app shows this table under **Model accuracy**.
 
 {table(["Model", "Average error, 1 day", "7 days", "15 days", "30 days", "RMSE, 30 days ($)", "Direction right, 7 days", "Direction right, 30 days"], rows)}
+
+Price accuracy, which is 100% minus the average error:
+
+{table(["Model", "1 day", "7 days", "15 days", "30 days"], accuracy)}
 
 Prices rose in {a['always_up']['30']:.1f}% of the 30-day windows, so always saying "up" would score that much on direction."""
 
@@ -200,7 +206,7 @@ def document() -> str:
 
 **In short:** the price forecast stopped losing to "no change" but does not beat it. The gains are in the range, which follows the options market, and in reading news.
 
-The previous interface showed "98.1% accuracy". That was 100 minus the average percentage miss one day ahead. "No change" scores 98.2% on the same measure, so it says nothing about skill and has been removed.
+**Price accuracy** in the app is 100% minus the average error. It says how close a forecast was, not how often a call was right. "No change" scores 98.2% one day ahead on the same measure, so it is always shown beside the models.
 
 {short_section(s)}
 {accuracy_section(load('accuracy'))}

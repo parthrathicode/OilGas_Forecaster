@@ -1,0 +1,1 @@
+import{t}from"./Chat-CNtoW8l0.js";import{Qt as e}from"./index-DIaQuJn7.js";var n=e();function r(){return n.jsx(t,{})}export{r as default};

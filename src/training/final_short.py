@@ -2,6 +2,7 @@
 One-shot evaluation on the untouched test period, for v3 and v4 side by side.
 
     python src/training/final_short.py --part v4 | v3 | v3_crisis      (independent, run in parallel)
+    python src/training/final_short.py --part v3_fold --fold 0..3      (previous LSTMs on the validation years)
     python src/training/report_short.py                                (collects them into artifacts/)
 """
 from __future__ import annotations
@@ -76,6 +77,20 @@ def part_v3(data):
                  "histories": {"lstm": lstm.history, "hybrid": hybrid.history}}, open(WORK_DIR / "test_v3.pkl", "wb"))
 
 
+def part_v3_fold(data, fold):
+    """The two previous LSTMs, walk-forward on the same validation days as the other candidates."""
+    from forecasting.baseline_v3 import HybridPricePredictorEngine, PricePredictorEngine
+
+    start, prices, risk = _v3_inputs(data)
+    split = data.position(FOLDS[fold][0]) - start
+    _, test = data.fold_indices(*FOLDS[fold])
+    local, base = test - start, data.price[test][:, None]
+    lstm = PricePredictorEngine().fit(prices[:split])
+    hybrid = HybridPricePredictorEngine().fit(prices[:split], risk[:split])
+    np.savez_compressed(WORK_DIR / f"fold_v3_{fold}.npz", origins=test, v3_lstm=np.log(lstm.predict_origins(prices, local) / base),
+                        v3_hybrid=np.log(hybrid.predict_quantiles(prices, local, risk)[:, 1] / base))
+
+
 def part_v3_crisis(data):
     from forecasting.baseline_v3 import PricePredictorEngine
 
@@ -89,9 +104,11 @@ def part_v3_crisis(data):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--part", required=True, choices=["v4", "v3", "v3_crisis"])
-    torch.set_num_threads(4)
+    parser.add_argument("--part", required=True, choices=["v4", "v3", "v3_fold", "v3_crisis"])
+    parser.add_argument("--fold", type=int, choices=range(len(FOLDS)))
     started, dataset = time.time(), load_dataset()
-    part = parser.parse_args().part
-    globals()[f"part_{part}"](dataset)
+    args = parser.parse_args()
+    part = args.part
+    torch.set_num_threads(2 if part == "v3_fold" else 4)
+    globals()[f"part_{part}"](dataset, *([args.fold] if part == "v3_fold" else []))
     print(f"{part} done in {time.time() - started:.0f}s")
