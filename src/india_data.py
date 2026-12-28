@@ -1,120 +1,108 @@
 """
-India market translation layer
-==============================
-Converts global crude prices into what they mean for India:
+India impact layer
+==================
+Turns a world crude price into rupees at a Delhi pump.
 
-* the Indian crude basket (approximated from Brent - India's import mix is
-  dominated by Middle-East sour grades that price close to Brent),
-* rupee costs per barrel and per litre,
-* a cost-based estimate of Delhi retail petrol and diesel prices, and
-* pass-through sensitivities (how much the pump price moves for a $1 change
-  in crude or a Rs 1 change in the exchange rate).
+Two prices are shown side by side because they answer different questions:
 
-Retail estimates follow the public price build-up published by Indian oil
-marketing companies: crude cost + refining, freight & marketing + central
-excise + dealer commission, with state VAT on top. Parameters are
-approximations of the Delhi structure; actual pump prices are administered
-and can stay flat while this market-linked estimate moves.
+* **Pump price**: the administered retail price with its published tax build-up.
+* **Market-linked estimate**: what the pump price would be if today's crude cost were passed
+  through in full: crude + refining, freight and margin + excise + dealer commission + VAT.
+
+"Refining, freight and margin" is not a guess: it is what was left of the FY 2025-26 average
+pump price after crude, excise, commission and VAT (all PPAC figures). Every input is in
+``data/reference/india.json`` with its date and source.
 """
 
 from __future__ import annotations
 
+import json
+from functools import lru_cache
+
+import pandas as pd
+
+from config import REFERENCE_DIR
+
 LITRES_PER_BARREL = 158.987
-INDIA_CRUDE_IMPORTS_MBD = 4.8          # million barrels per day (approx.)
-BASKET_SPREAD_TO_BRENT = -1.5           # USD/bbl, typical Indian-basket discount
-
-FUEL_PARAMS = {
-    "petrol": {
-        "processing": 14.30,   # refining, freight, insurance & OMC margin (Rs/L)
-        "excise": 21.90,       # central excise duty (Rs/L)
-        "dealer": 4.40,        # dealer commission (Rs/L)
-        "vat": 0.1940,         # Delhi VAT
-    },
-    "diesel": {
-        "processing": 15.50,
-        "excise": 17.80,
-        "dealer": 3.00,
-        "vat": 0.1675,
-    },
-}
+FUELS = ("petrol", "diesel")
 
 
-def indian_basket_from_brent(brent_usd: float) -> float:
-    return brent_usd + BASKET_SPREAD_TO_BRENT
+@lru_cache(maxsize=1)
+def reference() -> dict:
+    return json.loads((REFERENCE_DIR / "india.json").read_text(encoding="utf-8"))
 
 
-def convert_to_inr(usd_prices, inr_rate: float):
-    """USD/bbl values -> INR/bbl values."""
-    return [round(float(p) * inr_rate, 2) for p in usd_prices]
+def _vat(pre_vat: float, fuel: dict) -> float:
+    return pre_vat * fuel["vat_rate"] + fuel["cess"] * (1 + fuel["vat_rate"])
 
 
-def estimate_indian_fuel_prices(crude_usd_price: float, inr_rate: float) -> dict:
-    """Cost-based Delhi retail estimate for petrol and diesel (Rs per litre)."""
+@lru_cache(maxsize=1)
+def processing_margin() -> dict[str, float]:
+    """Refining, freight and margin (Rs/L) implied by FY 2025-26 averages."""
+    year = reference()["calibration_year"]
+    out = {}
+    for fuel in FUELS:
+        f = year[fuel]
+        pre_vat = (f["retail"] - f["cess"] * (1 + f["vat_rate"])) / (1 + f["vat_rate"])
+        out[fuel] = pre_vat - f["dealer"] - f["excise"] - year["crude_inr_per_litre"]
+    return out
+
+
+FUEL_PARAMS = {fuel: {"processing": processing_margin()[fuel], **reference()["pump"][fuel]} for fuel in FUELS}
+INDIA_CRUDE_IMPORTS_MBD = reference()["imports"]["mbd"]
+
+
+def basket_spread(brent: pd.Series) -> float:
+    """Indian basket minus Brent on the date of the last published basket price."""
+    basket = reference()["basket"]
+    known = brent.loc[: basket["date"]]
+    return float(basket["usd"] - known.iloc[-1]) if len(known) else 0.0
+
+
+def estimate_indian_fuel_prices(crude_usd_price: float, inr_rate: float, processing_change: float = 0.0,
+                                excise_change: float = 0.0) -> dict:
+    """Market-linked Delhi estimate for petrol and diesel (Rs per litre)."""
     crude_per_litre = crude_usd_price * inr_rate / LITRES_PER_BARREL
-    out = {
-        "crude_usd": crude_usd_price,
-        "inr_rate": inr_rate,
-        "crude_inr_per_barrel": crude_usd_price * inr_rate,
-        "crude_inr_per_litre": crude_per_litre,
-        "breakdown": {},
-    }
+    out = {"crude_usd": crude_usd_price, "inr_rate": inr_rate, "crude_inr_per_barrel": crude_usd_price * inr_rate,
+           "crude_inr_per_litre": crude_per_litre, "breakdown": {}}
     for fuel, p in FUEL_PARAMS.items():
-        pre_vat = crude_per_litre + p["processing"] + p["excise"] + p["dealer"]
-        vat = pre_vat * p["vat"]
-        total = pre_vat + vat
-        out["breakdown"][fuel] = {
-            "Crude cost": crude_per_litre,
-            "Refining, freight & margin": p["processing"],
-            "Central excise": p["excise"],
-            "Dealer commission": p["dealer"],
-            "State VAT": vat,
-            "total": total,
-        }
-        out[f"estimated_{fuel}_inr"] = total
+        processing, excise = p["processing"] + processing_change, max(p["excise"] + excise_change, 0.0)
+        pre_vat = crude_per_litre + processing + excise + p["dealer"]
+        vat = _vat(pre_vat, p)
+        out["breakdown"][fuel] = {"Crude cost": crude_per_litre, "Refining, freight & margin": processing,
+                                  "Central excise": excise, "Dealer commission": p["dealer"], "State VAT": vat,
+                                  "total": pre_vat + vat}
+        out[f"estimated_{fuel}_inr"] = pre_vat + vat
+    return out
+
+
+def pump_breakdown(crude_inr_litre: float) -> dict:
+    """The published pump price, with the oil company's share split into crude and what is left over."""
+    out = {}
+    for fuel in FUELS:
+        p = reference()["pump"][fuel]
+        out[fuel] = {"Crude cost": crude_inr_litre, "Refining, freight & margin": p["base_before_excise"] - crude_inr_litre,
+                     "Central excise": p["excise"], "Dealer commission": p["dealer"], "State VAT": p["vat_amount"],
+                     "total": p["retail"]}
     return out
 
 
 def fuel_passthrough(inr_rate: float, crude_usd_price: float) -> dict:
-    """Rs/L change in retail price per $1/bbl crude move and per Rs 1 FX move."""
-    sens = {}
-    for fuel, p in FUEL_PARAMS.items():
-        multiplier = 1 + p["vat"]
-        sens[fuel] = {
-            "per_usd": inr_rate / LITRES_PER_BARREL * multiplier,
-            "per_inr": crude_usd_price / LITRES_PER_BARREL * multiplier,
-        }
-    return sens
+    """Rs/L change per $1/bbl crude move and per Rs 1 exchange-rate move, if passed through in full."""
+    return {fuel: {"per_usd": inr_rate / LITRES_PER_BARREL * (1 + p["vat_rate"]),
+                   "per_inr": crude_usd_price / LITRES_PER_BARREL * (1 + p["vat_rate"])} for fuel, p in FUEL_PARAMS.items()}
+
+
+def import_bill(crude_usd: float, inr_rate: float, mbd: float = INDIA_CRUDE_IMPORTS_MBD) -> dict:
+    """Annualised crude import bill at a sustained price."""
+    usd = crude_usd * mbd * 1e6 * 365
+    return {"usd_billion": usd / 1e9, "inr_lakh_crore": usd * inr_rate / 1e12}
 
 
 def import_bill_impact(price_change_usd: float, inr_rate: float) -> dict:
-    """Annualised change in India's crude import bill for a sustained price move."""
     usd = price_change_usd * INDIA_CRUDE_IMPORTS_MBD * 1e6 * 365
-    inr_crore = usd * inr_rate / 1e7
-    return {"usd_billion": usd / 1e9, "inr_crore": inr_crore}
+    return {"usd_billion": usd / 1e9, "inr_crore": usd * inr_rate / 1e7}
 
 
-def get_india_market_summary(brent_usd: float, inr_rate: float, inr_live: bool = True,
-                             inr_change_pct: float = 0.0) -> dict:
-    basket = indian_basket_from_brent(brent_usd)
-    fuel = estimate_indian_fuel_prices(basket, inr_rate)
-    return {
-        "brent_usd": brent_usd,
-        "indian_basket_usd": basket,
-        "indian_basket_inr": basket * inr_rate,
-        "inr_usd": inr_rate,
-        "inr_change_pct": inr_change_pct,
-        "inr_live": inr_live,
-        "petrol_estimate_inr": fuel["estimated_petrol_inr"],
-        "diesel_estimate_inr": fuel["estimated_diesel_inr"],
-        "fuel": fuel,
-        "passthrough": fuel_passthrough(inr_rate, basket),
-    }
-
-
-if __name__ == "__main__":
-    summary = get_india_market_summary(brent_usd=72.0, inr_rate=88.0)
-    print(f"Indian basket: ${summary['indian_basket_usd']:.2f}  (Rs {summary['indian_basket_inr']:,.0f}/bbl)")
-    print(f"Petrol estimate: Rs {summary['petrol_estimate_inr']:.2f}/L")
-    print(f"Diesel estimate: Rs {summary['diesel_estimate_inr']:.2f}/L")
-    print("Pass-through:", summary["passthrough"])
-    print("Import bill, +$1/bbl:", import_bill_impact(1.0, 88.0))
+def household_cost(km_per_month: float, km_per_litre: float, price_per_litre: float) -> float:
+    return km_per_month / max(km_per_litre, 0.1) * price_per_litre

@@ -1,0 +1,167 @@
+{
+ "wti": {
+  "saved_at": "2026-12-28T18:09:01",
+  "first": "2000-08-23",
+  "last": "2026-12-28",
+  "rows": 6615,
+  "quality": {
+   "rows_raw": 6615,
+   "duplicates": 0,
+   "missing_close": 0,
+   "implausible": 1
+  }
+ },
+ "brent": {
+  "saved_at": "2026-12-28T18:09:01",
+  "first": "2007-07-30",
+  "last": "2026-12-28",
+  "rows": 4833,
+  "quality": {
+   "rows_raw": 4833,
+   "duplicates": 0,
+   "missing_close": 0,
+   "implausible": 0
+  }
+ },
+ "ovx": {
+  "saved_at": "2026-12-28T18:09:01",
+  "first": "2007-05-10",
+  "last": "2026-12-24",
+  "rows": 4939,
+  "quality": {
+   "rows_raw": 4939,
+   "duplicates": 0,
+   "missing_close": 0,
+   "implausible": 0
+  }
+ },
+ "usdinr": {
+  "saved_at": "2026-12-28T18:09:01",
+  "first": "2003-12-01",
+  "last": "2026-12-28",
+  "rows": 5983,
+  "quality": {
+   "rows_raw": 5984,
+   "duplicates": 0,
+   "missing_close": 1,
+   "implausible": 0
+  }
+ },
+ "dxy": {
+  "saved_at": "2026-12-28T18:09:01",
+  "first": "2000-01-03",
+  "last": "2026-12-28",
+  "rows": 6816,
+  "quality": {
+   "rows_raw": 6816,
+   "duplicates": 0,
+   "missing_close": 0,
+   "implausible": 0
+  }
+ },
+ "gold": {
+  "saved_at": "2026-12-28T18:09:01",
+  "first": "2000-08-30",
+  "last": "2026-12-28",
+  "rows": 6607,
+  "quality": {
+   "rows_raw": 6607,
+   "duplicates": 0,
+   "missing_close": 0,
+   "implausible": 0
+  }
+ },
+ "natgas": {
+  "saved_at": "2026-12-28T18:09:01",
+  "first": "2000-08-30",
+  "last": "2026-12-28",
+  "rows": 6612,
+  "quality": {
+   "rows_raw": 6612,
+   "duplicates": 0,
+   "missing_close": 0,
+   "implausible": 0
+  }
+ },
+ "heating_oil": {
+  "saved_at": "2026-12-28T18:09:01",
+  "first": "2000-09-01",
+  "last": "2026-12-28",
+  "rows": 6609,
+  "quality": {
+   "rows_raw": 6609,
+   "duplicates": 0,
+   "missing_close": 0,
+   "implausible": 0
+  }
+ },
+ "gasoline": {
+  "saved_at": "2026-12-28T18:09:01",
+  "first": "2000-11-01",
+  "last": "2026-12-28",
+  "rows": 6570,
+  "quality": {
+   "rows_raw": 6570,
+   "duplicates": 0,
+   "missing_close": 0,
+   "implausible": 0
+  }
+ },
+ "copper": {
+  "saved_at": "2026-12-28T18:09:01",
+  "first": "2000-08-30",
+  "last": "2026-12-28",
+  "rows": 6611,
+  "quality": {
+   "rows_raw": 6611,
+   "duplicates": 0,
+   "missing_close": 0,
+   "implausible": 0
+  }
+ },
+ "sp500": {
+  "saved_at": "2026-12-28T18:09:01",
+  "first": "2000-01-03",
+  "last": "2026-12-24",
+  "rows": 6786,
+  "quality": {
+   "rows_raw": 6786,
+   "duplicates": 0,
+   "missing_close": 0,
+   "implausible": 0
+  }
+ },
+ "vix": {
+  "saved_at": "2026-12-28T18:09:01",
+  "first": "2000-01-03",
+  "last": "2026-12-28",
+  "rows": 6790,
+  "quality": {
+   "rows_raw": 6790,
+   "duplicates": 0,
+   "missing_close": 0,
+   "implausible": 0
+  }
+ },
+ "energy_equity": {
+  "saved_at": "2026-12-28T18:09:02",
+  "first": "2000-01-03",
+  "last": "2026-12-24",
+  "rows": 6786,
+  "quality": {
+   "rows_raw": 6786,
+   "duplicates": 0,
+   "missing_close": 0,
+   "implausible": 0
+  }
+ },
+ "gpr": {
+  "saved_at": "2026-12-28T16:46:36",
+  "first": "2000-01-01",
+  "last": "2026-12-21",
+  "rows": 9852,
+  "quality": {
+   "rows_raw": 15330
+  }
+ }
+}

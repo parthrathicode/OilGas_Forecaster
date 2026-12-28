@@ -1,0 +1,17 @@
+{
+ "version": "4.0",
+ "trained_on": "2026-12-28",
+ "short_term": {
+  "train_start": "2008-07-01",
+  "train_end": "2026-11-12",
+  "n_train": 4622,
+  "parameters": {
+   "attention_lstm": 13615,
+   "transformer": 18590
+  }
+ },
+ "long_term": {
+  "trained_to": "2026-11-30",
+  "origins": 456
+ }
+}

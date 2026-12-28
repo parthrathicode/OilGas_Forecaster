@@ -1,0 +1,64 @@
+{
+  "retrieved": "2026-12-28",
+  "producers": {
+    "year": 2025, "unit": "million barrels per day", "source": "EIA International Energy Statistics (crude including lease condensate), via worldoilmonitor.com",
+    "items": {"United States of America": 13.66, "Russia": 9.89, "Saudi Arabia": 9.55, "Canada": 4.96, "Iraq": 4.39, "China": 4.32, "Iran": 4.05,
+              "United Arab Emirates": 3.77, "Brazil": 3.77, "Kuwait": 2.58, "Kazakhstan": 2.05, "Mexico": 1.94, "Norway": 1.86, "Nigeria": 1.61, "Qatar": 1.30}
+  },
+  "importers": {
+    "year": 2025, "unit": "million barrels per day", "source": "China: Columbia University Center on Global Energy Policy; others: APPO Secretariat. Estimates differ between sources.",
+    "items": {"China": 11.6, "United States of America": 6.0, "India": 5.1, "Japan": 2.3}
+  },
+  "world_supply_mbd": {"value": 105.1, "period": "3Q 2026", "source": "EIA Short-Term Energy Outlook, Global Energy Security Data (8 Dec 2026)"},
+  "chokepoints": {
+    "unit": "million barrels per day, crude and products", "source": "EIA Short-Term Energy Outlook, Global Energy Security Data (8 Dec 2026)",
+    "quarters": ["2Q25", "3Q25", "4Q25", "1Q26", "2Q26", "3Q26"],
+    "items": [
+      {"name": "Strait of Malacca", "lon": 101.0, "lat": 2.9, "flow": [23.9, 23.5, 25.0, 21.4, 16.7, 19.4], "role": "The main route from the Gulf and Africa to China, Japan and Korea."},
+      {"name": "Strait of Hormuz", "lon": 56.4, "lat": 26.6, "flow": [21.1, 21.4, 21.6, 15.0, 5.1, 9.1], "role": "The only sea exit for most Gulf exporters. Flows collapsed after the 2026 conflict with Iran and have only partly recovered."},
+      {"name": "Suez Canal and SUMED", "lon": 32.5, "lat": 30.2, "flow": [5.1, 5.6, 5.9, 5.7, 5.8, 7.1], "role": "Links the Red Sea to the Mediterranean, by canal and by pipeline."},
+      {"name": "Bab el-Mandeb", "lon": 43.3, "lat": 12.6, "flow": [4.5, 4.7, 5.4, 5.6, 8.1, 6.3], "role": "Southern gate of the Red Sea, within reach of Houthi forces in Yemen."},
+      {"name": "Danish Straits", "lon": 11.0, "lat": 55.6, "flow": [4.8, 5.0, 5.0, 4.9, 4.7, 4.5], "role": "Outlet for Russian Baltic crude."},
+      {"name": "Turkish Straits", "lon": 29.0, "lat": 41.1, "flow": [3.7, 3.7, 3.7, 3.3, 4.1, 3.4], "role": "Outlet for Russian and Kazakh crude from the Black Sea."},
+      {"name": "Panama Canal", "lon": -79.7, "lat": 9.1, "flow": [2.5, 2.8, 2.8, 2.9, 3.2, 3.0], "role": "Carries mostly US products and LPG to Asia."},
+      {"name": "Cape of Good Hope", "lon": 18.5, "lat": -34.8, "flow": [9.4, 9.1, 10.0, 8.3, 9.5, 8.7], "role": "The long way round when Suez or the Red Sea is unsafe."}
+    ]
+  },
+  "routes": [
+    {"name": "Persian Gulf to India", "path": [[50, 27.5], [54, 26], [56.6, 26.4], [59, 24.5], [64, 22.5], [69.5, 22.3]], "through": "Strait of Hormuz", "india": true},
+    {"name": "Persian Gulf to East Asia", "path": [[50, 27.5], [56.6, 26.4], [62, 21], [72, 10], [80, 5], [95, 6], [101, 2.9], [104.5, 1.3], [110, 9], [117, 20], [122, 30]], "through": "Hormuz and Malacca"},
+    {"name": "Persian Gulf to Europe", "path": [[50, 27.5], [56.6, 26.4], [60, 20], [52, 13], [43.3, 12.6], [38, 20], [32.6, 29.5], [31, 32.5], [15, 36], [-5.6, 36], [-10, 44], [1.5, 51]], "through": "Hormuz, Bab el-Mandeb and Suez"},
+    {"name": "Russian Baltic to India", "path": [[28, 60], [18, 56.5], [11, 55.6], [6, 57], [0, 50.5], [-9, 44], [-5.6, 36], [15, 36], [31, 32.5], [32.6, 29.5], [38, 20], [43.3, 12.6], [55, 14], [69.5, 21.5]], "through": "Danish Straits, Suez and Bab el-Mandeb", "india": true},
+    {"name": "Black Sea to India", "path": [[38, 44.5], [29, 41.1], [26, 39], [28, 34], [32.6, 29.5], [38, 20], [43.3, 12.6], [55, 14], [69.5, 21.5]], "through": "Turkish Straits, Suez and Bab el-Mandeb", "india": true},
+    {"name": "US Gulf to Europe", "path": [[-94, 28.5], [-82, 24.5], [-70, 32], [-40, 43], [-10, 48], [3, 52]], "through": "Atlantic"},
+    {"name": "US Gulf to Asia via the Cape", "path": [[-94, 28.5], [-82, 24.5], [-60, 18], [-30, -8], [0, -30], [18.5, -35.5], [40, -30], [70, -8], [95, 3], [101, 2.9], [104.5, 1.3], [117, 20]], "through": "Cape of Good Hope and Malacca"},
+    {"name": "West Africa to India", "path": [[6, 4], [2, -10], [12, -30], [18.5, -35.5], [35, -30], [50, -10], [65, 10], [72.5, 18.8]], "through": "Cape of Good Hope", "india": true},
+    {"name": "Brazil to India", "path": [[-42, -23.5], [-20, -30], [18.5, -35.8], [40, -28], [55, -8], [72.5, 18.5]], "through": "Cape of Good Hope", "india": true}
+  ],
+  "routes_note": "Route lines are schematic sea lanes drawn for this project. They show which chokepoints a trade passes, not tracked voyages.",
+  "country_notes": {
+    "United States of America": "Largest producer. Shale output responds to price within months, which caps rallies.",
+    "Russia": "India's largest supplier since 2022, selling under Western sanctions at a discount.",
+    "Saudi Arabia": "OPEC+ leader and holder of most of the world's spare capacity.",
+    "Iran": "Sits on the Strait of Hormuz. Sanctioned exporter and party to the 2026 conflict.",
+    "Iraq": "India's second-largest supplier in November 2026. Nearly all exports leave through the Gulf.",
+    "United Arab Emirates": "Can bypass Hormuz in part through its pipeline to Fujairah.",
+    "Kuwait": "Exports depend entirely on the Strait of Hormuz.",
+    "Qatar": "Mainly a gas exporter. Its LNG also passes Hormuz.",
+    "China": "Largest importer. Its stockpiling decisions move global demand.",
+    "India": "Imports 88.7% of the oil it uses, so crude and the rupee feed straight into the economy.",
+    "Japan": "Highly dependent on Gulf crude shipped through Hormuz and Malacca.",
+    "Canada": "Large producer whose exports go mostly to the United States by pipeline.",
+    "Brazil": "Fast-growing offshore producer and now a top-five supplier to India.",
+    "Kazakhstan": "Exports mostly by pipeline through Russia to the Black Sea.",
+    "Norway": "Western Europe's largest producer.",
+    "Nigeria": "Largest West African producer, often limited by outages and theft.",
+    "Venezuela": "Very large reserves, output held back by sanctions and lack of investment.",
+    "Libya": "Output swings with political blockades of ports and fields.",
+    "Yemen": "Houthi forces have attacked ships near Bab el-Mandeb.",
+    "Israel": "Conflict here raises the regional risk premium although it produces little oil.",
+    "Ukraine": "Strikes on Russian refineries and ports disrupt product and crude exports.",
+    "Turkey": "Controls the Bosphorus, the Black Sea's only exit.",
+    "Egypt": "Operates the Suez Canal and the SUMED pipeline."
+  }
+}

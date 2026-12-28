@@ -1,0 +1,54 @@
+{
+  "retrieved": "2026-12-28",
+  "pump": {
+    "city": "Delhi",
+    "effective": "2026-10-01",
+    "confirmed": "2026-12-24",
+    "petrol": {"retail": 102.12, "base_before_excise": 69.22, "excise": 11.90, "dealer": 4.41, "vat_rate": 0.194, "cess": 0.0, "vat_amount": 16.59},
+    "diesel": {"retail": 95.20, "base_before_excise": 70.50, "excise": 7.80, "dealer": 2.99, "vat_rate": 0.1675, "cess": 0.25, "vat_amount": 13.91},
+    "source": "PPAC Snapshot (Oct 2026) and BPCL Delhi build-up, as reported by economyandyou.in, petroeyes.com and bharatquests.com; retail price as listed by PPAC on 24 Dec 2026",
+    "note": "Diesel VAT is 16.75% plus a Rs 0.25/L air-ambience charge that is itself taxed. The rate reproduces the published Rs 13.91 exactly."
+  },
+  "calibration_year": {
+    "label": "FY 2025-26", "crude_inr_per_litre": 39.43,
+    "petrol": {"retail": 94.77, "excise": 21.90, "dealer": 4.40, "vat_rate": 0.194, "cess": 0.0},
+    "diesel": {"retail": 87.67, "excise": 17.80, "dealer": 3.02, "vat_rate": 0.1675, "cess": 0.25},
+    "source": "PPAC Ready Reckoner 2025-26 (yearly averages), via economyandyou.in"
+  },
+  "basket": {"date": "2026-12-23", "usd": 90.00, "month_average": 91.73, "source": "PPAC, Indian basket, 23 Dec 2026 (ppac.gov.in)"},
+  "imports": {
+    "year": "FY 2025-26", "million_tonnes": 246.6, "mbd": 4.95, "bill_usd_bn": 125.8, "dependence_pct": 88.7,
+    "source": "PPAC Snapshot (Oct 2026, provisional), via petroeyes.com"
+  },
+  "suppliers": {
+    "period": "November 2026", "total_mbd": 4.90,
+    "items": [
+      {"country": "Russia", "mbd": 1.70}, {"country": "Iraq", "mbd": 0.776}, {"country": "Saudi Arabia", "mbd": 0.680},
+      {"country": "UAE", "mbd": 0.445}, {"country": "Brazil", "mbd": 0.407}
+    ],
+    "source": "Kpler ship tracking, reported by Moneycontrol and aliceblueonline.com (Dec 2026)"
+  },
+  "history": {
+    "columns": ["year", "crude_usd", "inr_per_usd", "crude_inr_litre", "petrol", "diesel"],
+    "rows": [
+      ["2013-14", 105.52, 60.50, 40.15, 69.76, 51.97], ["2014-15", 84.16, 61.14, 32.36, 66.37, 53.38],
+      ["2015-16", 46.17, 65.47, 19.01, 61.59, 47.01], ["2016-17", 47.56, 67.07, 20.06, 64.61, 53.24],
+      ["2017-18", 56.43, 64.45, 22.88, 69.20, 58.78], ["2018-19", 69.88, 69.92, 30.73, 75.37, 68.22],
+      ["2019-20", 60.47, 70.90, 26.96, 72.69, 65.78], ["2020-21", 44.82, 74.23, 20.92, 80.84, 73.58],
+      ["2021-22", 79.18, 74.50, 37.10, 98.05, 87.42], ["2022-23", 93.15, 80.36, 47.08, 97.90, 90.58],
+      ["2023-24", 82.58, 82.79, 43.00, 96.63, 89.53], ["2024-25", 78.56, 84.58, 41.79, 94.74, 87.64],
+      ["2025-26", 70.99, 88.31, 39.43, 94.77, 87.67]
+    ],
+    "source": "PPAC Ready Reckoner 2025-26, yearly averages, via economyandyou.in. The 2013-14 pump prices are a mean of revision prices."
+  },
+  "excise_history": [
+    {"date": "2020-05-06", "petrol": 32.98, "diesel": 31.83, "note": "Peak, during the pandemic price collapse"},
+    {"date": "2025-04-08", "petrol": 21.90, "diesel": 17.80, "note": "Raised by Rs 2"},
+    {"date": "2026-03-27", "petrol": 11.90, "diesel": 7.80, "note": "Cut by Rs 10 after the Hormuz price spike"}
+  ],
+  "revisions_2026": [
+    {"date": "2026-05-14", "petrol": 94.77, "diesel": 87.67}, {"date": "2026-05-15", "petrol": 97.77, "diesel": 90.67},
+    {"date": "2026-05-19", "petrol": 98.64, "diesel": 91.58}, {"date": "2026-05-23", "petrol": 99.51, "diesel": 92.49},
+    {"date": "2026-05-25", "petrol": 102.12, "diesel": 95.20}
+  ]
+}

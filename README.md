@@ -1,144 +1,79 @@
-# GeoCognitive · Energy Intelligence Platform
+# GeoCognitive: Energy Intelligence Platform
 
-**Where is crude oil heading, and what does it mean for India?** The platform reads live market data
-and news with AI models and turns them into a 30-day price forecast with a risk range, a 3-year
-outlook, a news-risk index, and the impact on Indian petrol and diesel prices.
+GeoCognitive reads markets and news, forecasts crude oil with a tested range of outcomes, and works out what each price means at an Indian petrol pump.
 
-```text
-1 · INPUT                      2 · AI MODELS                          3 · OUTPUT
-Live prices (WTI, Brent,  →    FinBERT + domain signals (news)   →    30-day forecast + risk range
-OVX, USD/INR) + news           LSTMs + pattern-matching ensemble      3-year outlook (fan chart)
-headlines (Google News)        Multi-horizon XGBoost                  News-risk index, fuel-price impact
+**What it helps with.** India imports most of its crude, so a jump in the oil price ends up in fuel bills. Drivers and transport firms can see where petrol and diesel could go in 30 trading days, importers can plan for the likely swing, and planners can test a closed strait or a weaker rupee.
+
+Oil has one price today and a range of futures. Most student forecasters draw a single line and call it accurate. This one shows the range, says how often the range has held on years the models never saw, and says plainly where it fails.
+
+## Start it
+
+Double-click **`run.bat`**. The first start creates a virtual environment and installs the packages, which takes a few minutes. After that the browser opens by itself.
+
+```powershell
+.\run.bat                 # live data
+.\run.bat --offline       # stored real data only, for a room without internet
 ```
 
----
+You need Windows and Python 3.11. You do not need a GPU, Node.js or any paid key. Details and fixes are in [docs/INSTALLATION.md](docs/INSTALLATION.md).
 
-## Pages
+## What is inside
 
-| Page | What you can do |
+| Page | What it does |
 |---|---|
-| **Overview** | The 15-second story: how it works, today's price, 30-day forecast, forecast accuracy, news risk and petrol estimate, with the forecast chart (actual vs predicted, then the next 30 days) and today's headlines. |
-| **News & Risk** | Scored headlines with direction and risk, a risk gauge, risk drivers, and an analyzer for any headline you type (with one-click examples). |
-| **30-day Forecast** | Switch between the price-only and risk-aware LSTM; drive risk from the news, the options market (OVX) or your own value and watch the range respond. A **predicted vs actual** panel shows every out-of-sample forecast (1, 7 or 30 days ahead) against what really happened, with its accuracy. CSV export. |
-| **3-year Outlook** | Fan chart from the multi-horizon XGBoost model, plus cross-validated predicted vs actual (1–12 months ahead) with accuracy. |
-| **Scenario Lab** | Presets (OPEC+ cut, Hormuz crisis, recession, supply glut) and sliders for supply, demand, risk and the rupee, with the effect on prices, fuel and India's import bill. |
-| **India Impact** | Price build-up from crude to pump, pass-through sensitivities, 30-day fuel-cost outlook, crude × rupee heatmap. |
-| **Models & Accuracy** | Every model's architecture, leaderboard against benchmarks, and per-model diagnostics: training curves, error and direction by horizon, forecast-vs-actual, error distributions, calibration, feature importance, NLP confusion matrices / F1 / ROC, and backtests incl. crisis stress tests. CSV export. |
-| **AI Analyst** | Chat grounded in the live numbers; paste a headline to score it. Offline by default, Gemini optional. |
+| **Dashboard** | Live prices and where they come from, petrol and diesel forecast, candlesticks with indicators, the 30-day range, news risk and market regime |
+| **30-day forecast** | Actual against predicted, then a simulated path inside the 80% and 95% ranges, each model's own path, odds of large moves, track record |
+| **3-year outlook** | Monthly path to 36 months with its range, and what was forecast in the past against what happened |
+| **News risk** | Up to 40 current headlines read for tone, effect on oil, event, places and risk, plus a box to try any headline |
+| **World map** | Producers, importers, sea routes, eight sea passages by quarter, news placed where it happens |
+| **Scenarios** | 13 controls and 7 ready stories, from a closed Strait of Hormuz to a weak rupee |
+| **India impact** | 30-day petrol and diesel forecast, then from dollars a barrel to rupees a litre: taxes, margins, import bill, fuel calculator |
+| **Model accuracy** | All 17 price models side by side, plus the range, news and 3-year models |
+| **Model Lab** | Every model's design, scores, errors, explanations, stress tests and data checks |
+| **Analyst** | Answers questions from the platform's own numbers. Works without internet. Gemini is optional |
+| **Presentation** | 20 slides with live charts, keyboard control, speaker notes and a timer |
 
----
+## Results in one table
 
-## Architecture
+Scored on 855 trading days (4 August 2023 to 28 December 2026) that no modelling choice was based on.
 
-```text
-OilGas_Forecaster/
-├── .streamlit/config.toml     # Theme (secrets.toml here is git-ignored)
-├── run.bat                    # One-click launcher for Windows
-├── requirements.txt
-├── tests/test_platform.py     # Offline tests (unittest, no network)
-└── src/
-    ├── dashboard.py           # Entry: navigation, boot screen, sidebar, error boundary
-    ├── config.py              # Constants, env vars / secrets, logging
-    ├── core.py                # Service layer: caching, background warm-up, context assembly
-    ├── ui.py                  # Design system: tokens, CSS, components, chart styling
-    ├── nav.py                 # Page registry for cross-page links
-    ├── views/                 # One module per page
-    │   ├── overview.py  news.py  forecast.py  outlook.py
-    │   └── scenarios.py  india.py  models.py  assistant.py
-    ├── market_data.py         # Parallel Yahoo Finance downloads, validation, offline fallbacks
-    ├── news_feed.py           # Parallel RSS ingestion with retry, link sanitising, batch scoring
-    ├── nlp_scorer.py          # FinBERT + energy-domain risk scorer, input cleaning
-    ├── price_predictor.py     # Price-only and risk-aware (quantile) LSTMs + pattern-matching ensemble
-    ├── longterm_predictor.py  # Direct multi-horizon XGBoost with skill-weighted shrinkage
-    ├── backtester.py          # Walk-forward validation and crisis stress tests
-    ├── model_report.py        # Derived accuracy metrics, leaderboard, CSV export
-    ├── nlp_benchmark.py       # 60-headline labelled benchmark for the news engine
-    ├── india_data.py          # Rupee conversion and retail fuel price model
-    └── chatbot.py             # AI analyst (built-in rules or Gemini)
-```
+| Measure | Previous version | This version | Simple benchmark |
+|---|---|---|---|
+| Average miss (RMSE), 30 days | $10.44 | **$10.14** | $10.11 (no change) |
+| Average miss (RMSE), 1 day | $2.13 | $2.15 | $2.15 (no change) |
+| Outcomes inside the 95% range | not offered | **95.8%** | 95% is ideal |
+| Range score (Winkler), 30 days, lower is better | 36.85 | **35.09** | 36.63 (constant width) |
+| Headlines read correctly, independent labels | 52.8% | **67.4%** | 42.7% (always the commonest) |
 
-**Engineering notes**
+**The price forecast does not beat "no change".** None of the 15 models tried beat it by a margin that matters. What improved is the range around the price and the reading of news. The full tables, including the results that got worse, are in [docs/MODEL_PERFORMANCE.md](docs/MODEL_PERFORMANCE.md).
 
-- **Fast startup.** Price series and news feeds download in parallel; FinBERT loads in a background
-  thread meanwhile. Models are cached on disk (atomic writes) and retrain only when a new trading day
-  arrives. Each boot step's timing is logged.
-- **No redundant work.** Data and models are shared read-only across sessions; the page context is
-  built once per data refresh; the Models page renders only the selected section.
-- **Validation & errors.** Price inputs, risk scores, headlines (300 chars) and chat messages
-  (500 chars) are validated; RSS links must be http(s). Every page runs inside an error boundary that
-  logs the exception and shows a friendly retry message.
-- **Secrets.** `GEMINI_API_KEY` is read from the environment or `.streamlit/secrets.toml`, sent in a
-  request header, and never logged.
+## Documents
 
-No database or authentication layer is included: the app has no user data to store, and adding one
-would be complexity without benefit.
-
----
-
-## Getting started
-
-### Option A – one click (Windows)
-
-Double-click **`run.bat`**. On first run it creates a virtual environment and installs the
-dependencies (a few minutes), then opens the dashboard in your browser.
-
-### Option B – manual
-
-```bash
-python -m venv .venv
-# Windows
-.venv\Scripts\activate
-# macOS / Linux
-source .venv/bin/activate
-
-pip install -r requirements.txt
-streamlit run src/dashboard.py
-```
-
-Run from the project root so `.streamlit/config.toml` is applied. The app opens at
-<http://localhost:8501>. The first launch downloads FinBERT (~420 MB, cached afterwards) and trains
-the models (about a minute); later launches take ~15 seconds.
-
-### Tests
-
-```bash
-python -m unittest discover -s tests -v
-```
-
-### Configuration (optional)
-
-| Variable | Purpose |
+| File | Contents |
 |---|---|
-| `GEMINI_API_KEY` | Use Google Gemini for the AI Analyst (otherwise the built-in analyst runs offline) |
-| `GEMINI_MODEL` | Gemini model id, default `gemini-2.5-flash` |
-| `LOG_LEVEL` | `DEBUG`, `INFO` (default) or `WARNING` |
+| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | Components, data flow, start-up, API, folder map |
+| [MODEL_METHODOLOGY.md](docs/MODEL_METHODOLOGY.md) | Formulas, features, settings, validation |
+| [MODEL_PERFORMANCE.md](docs/MODEL_PERFORMANCE.md) | All results, before and after |
+| [DATA_SOURCES.md](docs/DATA_SOURCES.md) | Every source, its date, and what is live, stored or estimated |
+| [INSTALLATION.md](docs/INSTALLATION.md) | Set-up, options, troubleshooting |
+| [PRESENTATION_GUIDE.md](docs/PRESENTATION_GUIDE.md) | A 10-minute script and a live demo route |
+| [VIVA_QUESTIONS.md](docs/VIVA_QUESTIONS.md) | 50 questions with answers |
 
----
+## Test it
 
-## Methodology
+```powershell
+.venv\Scripts\python -m pip install -r requirements-dev.txt
+.venv\Scripts\python -m pytest tests
+```
 
-- **No look-ahead.** Every accuracy number comes from data the models never saw: walk-forward tests
-  train on the first 80% of history; crisis tests train on data up to the day before each event.
-- **Accuracy.** Reported as 100% − MAPE on unseen data, for every horizon. On the 2023–2026 hold-out the
-  30-day forecasts are about 98% accurate one day ahead, 95% a week ahead and 91% a month ahead.
-- **Honest benchmarks.** Oil is close to a random walk, so each model is compared with a naive
-  "no change" forecast and reported as *skill vs naive*.
-- **Pattern ensemble.** On its own an LSTM trained on squared error predicts the *average* move, which
-  for oil is close to zero, so it draws a nearly flat line. Each forecast is blended 50/50 with an
-  analogue model that finds the 12 most similar 30-day price patterns since 2010 (matched on shape,
-  using only data available on the forecast date) and averages what happened next. This gives the
-  path a realistic rhythm at almost no cost in accuracy, and every backtest scores the blended path.
-- **Calibrated uncertainty.** The risk-aware LSTM learns its own 10th/50th/90th percentiles; its 80%
-  range contains roughly 80% of real outcomes on unseen data.
-- **Data cleaning.** The 20-Apr-2020 negative WTI settlement (a contract-expiry anomaly) is replaced
-  with the prior close.
-- **Offline-safe.** If Yahoo Finance or Google News is unreachable, clearly labelled substitutes are
-  used instead of crashing.
-- **India estimates** are cost-based approximations of the Delhi price build-up; actual pump prices
-  are administered.
+The tests need no internet. They change future prices and check that no past feature moves, recompute the published scores from the stored forecasts, rebuild the published pump price, and call every page's data.
 
----
+## Limits
 
-## Disclaimer
+* It cannot see shocks coming. When Hormuz flows collapsed in 2026, only 13% of the next 30 days stayed inside the 95% range.
+* The one-day 80% range is too narrow: it held 72% of the time.
+* The independent news test has 89 headlines, so true accuracy lies between 58% and 77%.
+* Scenario prices rest on a published elasticity. They are assumptions, not learned results.
+* Weekly oil inventories are missing, because the source could not be reached while building this.
 
-For research and educational purposes only. Not investment advice.
+This is a study project and not investment advice.

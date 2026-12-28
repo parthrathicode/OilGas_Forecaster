@@ -16,9 +16,15 @@ venv/
 .venv/
 env/
 
-# Trained-model cache (rebuilt automatically)
+# Local caches (rebuilt automatically)
 .model_cache/
+.cache/
 
 # Local secrets
-.streamlit/secrets.toml
 .env
+
+# Experiment scratch output
+artifacts/work/
+
+# Frontend
+node_modules/

@@ -1,0 +1,102 @@
+{
+ "rows": 6615,
+ "first": "2000-08-23",
+ "last": "2026-12-28",
+ "long_first": "1986-01-02",
+ "quality": {
+  "wti": {
+   "rows_raw": 6615,
+   "duplicates": 0,
+   "missing_close": 0,
+   "implausible": 1
+  },
+  "brent": {
+   "rows_raw": 4833,
+   "duplicates": 0,
+   "missing_close": 0,
+   "implausible": 0
+  },
+  "ovx": {
+   "rows_raw": 4939,
+   "duplicates": 0,
+   "missing_close": 0,
+   "implausible": 0
+  },
+  "usdinr": {
+   "rows_raw": 5984,
+   "duplicates": 0,
+   "missing_close": 1,
+   "implausible": 0
+  },
+  "dxy": {
+   "rows_raw": 6816,
+   "duplicates": 0,
+   "missing_close": 0,
+   "implausible": 0
+  },
+  "gold": {
+   "rows_raw": 6607,
+   "duplicates": 0,
+   "missing_close": 0,
+   "implausible": 0
+  },
+  "natgas": {
+   "rows_raw": 6612,
+   "duplicates": 0,
+   "missing_close": 0,
+   "implausible": 0
+  },
+  "heating_oil": {
+   "rows_raw": 6609,
+   "duplicates": 0,
+   "missing_close": 0,
+   "implausible": 0
+  },
+  "gasoline": {
+   "rows_raw": 6570,
+   "duplicates": 0,
+   "missing_close": 0,
+   "implausible": 0
+  },
+  "copper": {
+   "rows_raw": 6611,
+   "duplicates": 0,
+   "missing_close": 0,
+   "implausible": 0
+  },
+  "sp500": {
+   "rows_raw": 6786,
+   "duplicates": 0,
+   "missing_close": 0,
+   "implausible": 0
+  },
+  "vix": {
+   "rows_raw": 6790,
+   "duplicates": 0,
+   "missing_close": 0,
+   "implausible": 0
+  },
+  "energy_equity": {
+   "rows_raw": 6786,
+   "duplicates": 0,
+   "missing_close": 0,
+   "implausible": 0
+  }
+ },
+ "stationarity": {
+  "WTI price": {
+   "adf_stat": -2.856480465324975,
+   "adf_p": 0.050647829185189334,
+   "kpss_stat": 2.1922409444365596,
+   "kpss_p": 0.01,
+   "verdict": "non-stationary"
+  },
+  "WTI daily log return": {
+   "adf_stat": -16.72045594387153,
+   "adf_p": 1.4099978613751108e-29,
+   "kpss_stat": 0.041967074280789926,
+   "kpss_p": 0.1,
+   "verdict": "stationary"
+  }
+ }
+}

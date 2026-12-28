@@ -1,20 +1,17 @@
 """
-Geopolitical risk scoring - FinBERT + energy-domain signals
-===========================================================
+News intelligence: tone, oil-price impact and geopolitical risk
+================================================================
+Each headline goes through four layers, kept separate because they answer different questions:
 
-Each headline is scored by two complementary layers:
+1. **Tone** - FinBERT (ProsusAI/finbert): does this read as good or bad financial news?
+2. **Oil-price impact** - a logistic head trained on human-labelled oil headlines. It reads
+   FinBERT's 768-number sentence embedding, its tone and the domain signals below. "Tanker
+   attacked" is negative in tone but bullish for crude, which tone alone gets wrong.
+3. **Domain signals** - supply-risk and easing vocabulary, plus reported price moves.
+4. **Entities and events** - who and where, the event type and its severity (``nlp_entities``).
 
-1. **FinBERT** (ProsusAI/finbert), a BERT model fine-tuned on financial text,
-   provides calibrated positive / negative / neutral tone probabilities.
-2. **An energy-domain signal layer** recognises the vocabulary that actually
-   moves crude: supply-risk drivers (conflict, attacks, sanctions, shipping
-   chokepoints, production cuts, outages) versus easing drivers (ceasefires,
-   output increases, demand weakness, oversupply), plus reported price moves.
-
-Why both? Generic financial sentiment alone cannot tell "Oil falls on weak
-demand" (bearish) from "Tanker attacked in the Strait of Hormuz" (bullish)
-- both read as negative news. The domain layer supplies the direction, and
-FinBERT's tone sharpens the intensity of the risk score.
+The risk score (0-1) combines event severity, supply signals and tone. If FinBERT is not
+available the scorer falls back to the domain signals and says so.
 """
 
 from __future__ import annotations
@@ -26,7 +23,8 @@ import warnings
 
 import numpy as np
 
-from config import MAX_HEADLINE_CHARS, get_logger
+from config import ARTIFACT_DIR, MAX_HEADLINE_CHARS, get_logger
+from nlp_entities import classify_event, find_entities
 
 log = get_logger("nlp")
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
@@ -40,6 +38,7 @@ os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 warnings.filterwarnings("ignore", category=FutureWarning)
 
 MODEL_NAME = "ProsusAI/finbert"
+CLASSES = ["Bearish", "Neutral", "Bullish"]
 
 # --------------------------------------------------------------------------
 # Domain lexicon
@@ -49,6 +48,7 @@ SUPPLY_RISK = {
     "Attacks": r"\b(attack(s|ed)?|airstrikes?|strikes? on|drones?|missiles?|bomb(ing|ed|s)?|explosions?|sabotage)\b",
     "Sanctions": r"\b(sanction(s|ed)?|embargo(es)?|price cap|export ban|blacklist\w*)\b",
     "Chokepoints": r"\b(hormuz|red sea|suez|bab[- ]el[- ]mandeb|houthis?|strait|shipping lanes?)\b",
+    "Closure": r"\b(clos(e|es|ed|ing|ure)|block(s|ed|ing)?) .{0,30}\b(strait|hormuz|canal|port|terminal|pipeline|waterway|route)s?\b",
     "Tensions": r"\b(tensions?|escalat\w*|threat(s|en\w*)?|crisis|unrest|turmoil|instability|retaliat\w*)\b",
     "Supply cuts": r"\b((output|production|supply) cuts?|cuts? (output|production|supply)|"
                    r"curb(s|ed|ing)? (output|production|supply)|extends? cuts?|deeper cuts?)\b",
@@ -58,11 +58,13 @@ SUPPLY_RISK = {
 
 EASING = {
     "De-escalation": r"\b(ceasefire|truce|peace (deal|talks|treaty|agreement)|de-?escalat\w*|"
-                     r"diplomac\w*|diplomatic (progress|breakthrough|talks))\b",
+                     r"diplomac\w*|diplomatic (progress|breakthrough|talks)|"
+                     r"eas(e|es|ed|ing) .{0,25}(worr\w+|fears?|concerns?|tensions?))\b",
     "More supply": r"\b((boost|raise|increase|hike|lift)(s|d|ed|ing)? (output|production|supply)|"
                    r"(rising|ample|abundant|growing|higher|excess|plentiful|strong|record) "
                    r"(supply|supplies|output|production)|supply (glut|overhang|outlook)|"
-                   r"output (rise|hike|increase)s?|unwind\w* cuts?)\b",
+                   r"output (rise|hike|increase)s?|unwind\w* cuts?|"
+                   r"(resum\w*|restart\w*|restor\w*) (oil |crude |gas )?(exports?|production|output|flows?|shipments?|loadings?)|reopen\w*)\b",
     "Weak demand": r"\b(recession|slowdown|weak(er|ening)? demand|demand (concerns?|fears?|worries|slump)|"
                    r"glut|oversuppl\w*|surplus|inventor(y|ies) (build|rise)s?|stockpiles? (rise|build)s?)\b",
 }
@@ -121,79 +123,144 @@ def get_shared_scorer():
         return _shared_scorer
 
 
+def signals(text: str) -> dict:
+    """Domain vocabulary found in a headline."""
+    supply = [k for k, rx in _SUPPLY_RE.items() if rx.search(text)]
+    easing = [k for k, rx in _EASING_RE.items() if rx.search(text)]
+    # Strip matched driver phrases before counting price-move words, so
+    # "rising supply" is read as more supply, not as rising prices.
+    remainder = text
+    for rx in list(_EASING_RE.values()) + list(_SUPPLY_RE.values()):
+        remainder = rx.sub(" ", remainder)
+    return {"supply": supply, "easing": easing,
+            "up": len(_UP_RE.findall(remainder)), "down": len(_DOWN_RE.findall(remainder))}
+
+
+def domain_features(sig: dict) -> np.ndarray:
+    supply, easing = len(sig["supply"]), len(sig["easing"])
+    return np.array([min(supply, 3), min(easing, 3), min(sig["up"], 2), min(sig["down"], 2),
+                     np.sign(supply - easing + 2 * (sig["up"] - sig["down"]))], dtype=float)
+
+
+def impact_inputs(embedding, tone, domain) -> np.ndarray:
+    """Input vector of the impact head: FinBERT embedding, tone probabilities, domain signals."""
+    return np.concatenate([embedding, tone, domain], axis=1)
+
+
+def supply_prior(domain: np.ndarray) -> np.ndarray:
+    """
+    Direction implied by economics when a headline reports a supply or demand event but no price
+    move: +1 for lost supply, -1 for easing. Labelled examples of real closures are almost
+    non-existent, so this is stated as an explicit rule instead of being left to the classifier.
+    """
+    domain = np.atleast_2d(domain)
+    quiet = (domain[:, 2] == 0) & (domain[:, 3] == 0)
+    return np.where(quiet, np.sign(domain[:, 0] - domain[:, 1]), 0.0)
+
+
+def impact_logits(head: dict, inputs: np.ndarray, domain: np.ndarray) -> np.ndarray:
+    prior = supply_prior(domain)[:, None] * np.array([-1.0, 0.0, 1.0]) * float(head.get("prior", 0.0))
+    return inputs @ head["coef"].T + head["intercept"] + prior
+
+
+class FinBert:
+    """FinBERT forward pass returning both the sentence embedding and the tone probabilities."""
+
+    def __init__(self, model_name: str = MODEL_NAME):
+        import torch
+        from transformers import AutoModelForSequenceClassification, AutoTokenizer
+        from transformers import logging as hf_logging
+
+        hf_logging.set_verbosity_error()
+        self.torch = torch
+        try:        # cached weights first: faster, and works with no connection
+            self.tokenizer = AutoTokenizer.from_pretrained(model_name, local_files_only=True)
+            self.model = AutoModelForSequenceClassification.from_pretrained(model_name, local_files_only=True)
+        except Exception:
+            self.tokenizer = AutoTokenizer.from_pretrained(model_name)
+            self.model = AutoModelForSequenceClassification.from_pretrained(model_name)
+        self.model.eval()
+        labels = {v.lower(): k for k, v in self.model.config.id2label.items()}
+        self.order = [labels["positive"], labels["negative"], labels["neutral"]]
+
+    def encode(self, texts: list[str], batch: int = 32) -> tuple[np.ndarray, np.ndarray]:
+        """(n x 768) embeddings and (n x 3) positive / negative / neutral probabilities."""
+        order = np.argsort([len(t) for t in texts])          # similar lengths together: less padding
+        embedding, tone = np.zeros((len(texts), 768), np.float32), np.zeros((len(texts), 3), np.float32)
+        with self.torch.inference_mode():
+            for start in range(0, len(order), batch):
+                rows = order[start:start + batch]
+                tokens = self.tokenizer([texts[i] for i in rows], return_tensors="pt", padding=True, truncation=True, max_length=96)
+                pooled = self.model.bert(**tokens).pooler_output
+                embedding[rows] = pooled.numpy()
+                tone[rows] = self.model.classifier(pooled).softmax(-1).numpy()[:, self.order]
+        return embedding, tone
+
+
 class GeopoliticalRiskScorer:
-    """Scores headlines for oil-market risk and expected price direction."""
+    """Scores headlines for tone, oil-price impact and geopolitical risk."""
 
     def __init__(self, model_name: str = MODEL_NAME):
         self.model_name = model_name
-        self.available = False
-        self.error = None
+        self.available, self.error, self.nlp_pipeline, self.head = False, None, None, None
         try:
-            from transformers import logging as hf_logging
-            from transformers import pipeline
-
-            hf_logging.set_verbosity_error()
-            self.nlp_pipeline = pipeline("text-classification", model=model_name, device=-1)
+            self.nlp_pipeline = FinBert(model_name)
             self.available = True
             log.info("FinBERT loaded (%s)", model_name)
         except Exception as exc:  # offline with no cached weights, etc.
-            self.nlp_pipeline = None
             self.error = str(exc)
             log.warning("FinBERT unavailable (%s); using domain signals only", exc)
+        path = ARTIFACT_DIR / "models" / "impact_head.npz"
+        if self.available and path.exists():
+            stored = np.load(path)
+            self.head = {key: stored[key] for key in stored.files}
 
     @property
     def engine_name(self) -> str:
+        if getattr(self, "head", None) is not None:
+            return "FinBERT + trained impact head"
         return "FinBERT + domain signals" if self.available else "Domain signals (FinBERT offline)"
 
     # ------------------------------------------------------------------
-    def _tone(self, texts: list[str]) -> list[dict]:
-        """Positive / negative / neutral probabilities for each text."""
+    def _read(self, texts: list[str]) -> tuple[list[dict], list[dict | None]]:
+        """(tone probabilities, impact probabilities or None) for each text."""
         if self.available:
-            outputs = self.nlp_pipeline(texts, top_k=None, truncation=True, batch_size=16)
-            if texts and isinstance(outputs, list) and outputs and isinstance(outputs[0], dict):
-                outputs = [outputs]  # single input -> list of one
-            return [{d["label"].lower(): float(d["score"]) for d in out} for out in outputs]
-
+            embedding, tone = self.nlp_pipeline.encode(texts)
+            tones = [{"positive": float(p), "negative": float(n), "neutral": float(u)} for p, n, u in tone]
+            if getattr(self, "head", None) is None:
+                return tones, [None] * len(texts)
+            domain = np.stack([domain_features(signals(t)) for t in texts])
+            logits = impact_logits(self.head, impact_inputs(embedding, tone, domain), domain)
+            e = np.exp(logits - logits.max(axis=1, keepdims=True))
+            return tones, [dict(zip(CLASSES, map(float, row / row.sum()))) for row in e]
         tones = []
         for text in texts:
             neg, pos = len(_NEG_WORDS.findall(text)), len(_POS_WORDS.findall(text))
             total = neg + pos + 1
             tones.append({"negative": neg / total, "positive": pos / total, "neutral": 1 / total})
-        return tones
+        return tones, [None] * len(texts)
 
     @staticmethod
     def _signals(text: str) -> dict:
-        supply = [k for k, rx in _SUPPLY_RE.items() if rx.search(text)]
-        easing = [k for k, rx in _EASING_RE.items() if rx.search(text)]
-        # Strip matched driver phrases before counting price-move words, so
-        # "rising supply" is read as more supply, not as rising prices.
-        remainder = text
-        for rx in list(_EASING_RE.values()) + list(_SUPPLY_RE.values()):
-            remainder = rx.sub(" ", remainder)
-        up = len(_UP_RE.findall(remainder))
-        down = len(_DOWN_RE.findall(remainder))
-        return {"supply": supply, "easing": easing, "up": up, "down": down}
+        return signals(text)
 
-    def _score(self, text: str, tone: dict) -> dict:
-        sig = self._signals(text)
+    def _score(self, text: str, tone: dict, impact_probability: dict | None = None) -> dict:
+        sig, event, entities = signals(text), classify_event(text), find_entities(text)
         pos, neg, neu = tone.get("positive", 0), tone.get("negative", 0), tone.get("neutral", 0)
         label = max(("positive", pos), ("negative", neg), ("neutral", neu), key=lambda p: p[1])
 
-        # Risk intensity: domain drivers dominate, FinBERT tone adjusts.
+        # Risk intensity: what happened matters most, tone adjusts.
         tone_component = 0.5 + 0.5 * (neg - pos)
         domain_component = 0.30 + 0.20 * min(len(sig["supply"]), 3) - 0.12 * min(len(sig["easing"]), 2)
-        risk = float(min(0.98, max(0.02, 0.4 * tone_component + 0.6 * domain_component)))
+        risk = float(min(0.98, max(0.02, 0.25 * tone_component + 0.40 * domain_component + 0.35 * event["severity"])))
 
-        # Direction: supply risk and reported rises are bullish; easing and falls
-        # bearish. A reported price move is the market's own verdict, so it
-        # counts double.
-        balance = len(sig["supply"]) - len(sig["easing"]) + 2 * (sig["up"] - sig["down"])
-        if balance > 0:
-            direction = "Bullish"
-        elif balance < 0:
-            direction = "Bearish"
+        if impact_probability is None:
+            balance = domain_features(sig)[4]
+            direction = CLASSES[int(balance) + 1]
+            impact_confidence = None
         else:
-            direction = "Neutral"
+            direction = max(impact_probability, key=impact_probability.get)
+            impact_confidence = round(impact_probability[direction] * 100, 1)
 
         if sig["supply"] and direction != "Bearish":
             impact = "Supply risk"
@@ -201,15 +268,9 @@ class GeopoliticalRiskScorer:
             impact = "De-escalation"
         elif {"More supply", "Weak demand"} & set(sig["easing"]):
             impact = "Oversupply / weak demand"
-        elif direction == "Bullish":
-            impact = "Upward price pressure"
-        elif direction == "Bearish":
-            impact = "Downward price pressure"
         else:
-            impact = "Limited market impact"
+            impact = {"Bullish": "Upward price pressure", "Bearish": "Downward price pressure"}.get(direction, "Limited market impact")
 
-        drivers = sig["supply"] + sig["easing"]
-        reasoning = self._explain(direction, drivers, label, sig)
         return {
             "headline": text,
             "sentiment": label[0].capitalize(),
@@ -219,31 +280,49 @@ class GeopoliticalRiskScorer:
             "risk_level": risk_level(risk),
             "severity": "high" if risk >= 0.6 else ("moderate" if risk >= 0.4 else "low"),
             "direction": direction,
+            "direction_probabilities": impact_probability,
+            "direction_confidence": impact_confidence,
             "impact": impact,
-            "drivers": drivers,
-            "reasoning": reasoning,
+            "drivers": sig["supply"] + sig["easing"],
+            "event": event["event"],
+            "event_severity": event["severity"],
+            "mechanism": event["mechanism"],
+            "entities": entities,
+            "reasoning": self._explain(direction, impact_confidence, sig, label, event, entities),
         }
 
     @staticmethod
-    def _explain(direction, drivers, label, sig) -> str:
+    def _explain(direction, confidence, sig, label, event, entities) -> str:
         parts = []
+        if event["events"]:
+            parts.append(f"This reads as {event['event'].lower()}: {event['mechanism'][0].lower()}{event['mechanism'][1:]}.")
+        places = [e["name"] for e in entities if e["kind"] != "organisation"]
+        if places:
+            parts.append(f"It concerns {', '.join(places[:3])}.")
+        drivers = sig["supply"] + sig["easing"]
         if drivers:
             parts.append("Detected " + ", ".join(d.lower() for d in drivers) + " signals.")
         if sig["up"] or sig["down"]:
-            moves = []
-            if sig["up"]:
-                moves.append("rising")
-            if sig["down"]:
-                moves.append("falling")
-            parts.append(f"Headline reports {' and '.join(moves)} prices.")
+            moves = [word for word, count in (("rising", sig["up"]), ("falling", sig["down"])) if count]
+            parts.append(f"The headline reports {' and '.join(moves)} prices.")
         parts.append(f"FinBERT reads the tone as {label[0]} ({label[1] * 100:.0f}% confidence).")
-        if direction == "Bullish":
-            parts.append("Net effect: supply concerns or buying pressure - supportive for crude.")
-        elif direction == "Bearish":
-            parts.append("Net effect: easing supply risk or softer demand - weighs on crude.")
-        else:
-            parts.append("Net effect: no clear directional signal for crude.")
+        verdict = {"Bullish": "supportive for crude", "Bearish": "a weight on crude"}.get(direction, "no clear direction for crude")
+        parts.append(f"Net effect: {verdict}" + (f" ({confidence:.0f}% confidence)." if confidence else "."))
         return " ".join(parts)
+
+    def explain_words(self, text: str) -> list[dict]:
+        """
+        Occlusion explanation: remove each word in turn and measure how much the predicted
+        class loses. Positive values supported the prediction, negative values opposed it.
+        """
+        words = clean_text(text).split()[:40]
+        if not words or getattr(self, "head", None) is None:
+            return []
+        variants = [" ".join(words)] + [" ".join(words[:i] + words[i + 1:]) or "." for i in range(len(words))]
+        _, probabilities = self._read(variants)
+        direction = max(probabilities[0], key=probabilities[0].get)
+        full = probabilities[0][direction]
+        return [{"word": w, "effect": round(full - p[direction], 4)} for w, p in zip(words, probabilities[1:])]
 
     # ------------------------------------------------------------------
     # Public API
@@ -252,7 +331,7 @@ class GeopoliticalRiskScorer:
         headlines = [t for t in (clean_text(h) for h in headlines) if t]
         if not headlines:
             return []
-        return [self._score(text, tone) for text, tone in zip(headlines, self._tone(headlines))]
+        return [self._score(text, tone, impact) for text, tone, impact in zip(headlines, *self._read(headlines))]
 
     def analyze_headline(self, headline: str) -> dict:
         return self.analyze_headlines([headline])[0]
